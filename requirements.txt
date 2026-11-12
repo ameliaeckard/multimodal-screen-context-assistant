@@ -1,0 +1,6 @@
+openai>=1.60,<3
+Pillow>=10.0
+ImageHash>=4.3
+nbformat>=5.9
+matplotlib>=3.8
+pytest>=8.0
