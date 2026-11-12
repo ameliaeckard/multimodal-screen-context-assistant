@@ -25,7 +25,6 @@ def extract_audio(video_path: str | Path, audio_path: str | Path) -> Path:
 
 
 def sample_keyframes(video_path: str | Path, frames_dir: str | Path, *, fps: float = 1.0, hash_threshold: int = 6, max_frames: int = 60, max_width: int = 1024) -> list[dict]:
-    import imagehash  # installed via requirements.txt; only needed for video extraction
     if fps <= 0 or max_frames < 1: raise ValueError("fps and max_frames must be positive")
     frames_dir = Path(frames_dir)
     frames_dir.mkdir(parents=True, exist_ok=True)
@@ -35,8 +34,13 @@ def sample_keyframes(video_path: str | Path, frames_dir: str | Path, *, fps: flo
     selected, last_hash = [], None
     for i, path in enumerate(raw):
         with Image.open(path) as img:
-            digest = imagehash.phash(img)
-        if last_hash is None or digest - last_hash > hash_threshold:
+            # Dependency-free difference hash (64 bits), suitable for a preview prototype.
+            # Thresholds are not numerically interchangeable with perceptual pHash.
+            small = img.convert("L").resize((9, 8))
+            pixels = list(small.getdata())
+            digest = sum((1 << (row*8 + col)) for row in range(8)
+                         for col in range(8) if pixels[row*9 + col] > pixels[row*9 + col + 1])
+        if last_hash is None or (digest ^ last_hash).bit_count() > hash_threshold:
             selected.append({"t": i / fps, "path": str(path)})
             last_hash = digest
     if len(selected) > max_frames:
