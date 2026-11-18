@@ -1,8 +1,8 @@
-# Screen Assistant (simple desktop version)
+# Screen Assistant: proactive issue observer
 
-A native Tkinter program, not Streamlit. It has **two actions**: optional **Record question** (manual start/stop speech transcription), and **Analyze screen** (one consented screenshot). There is **no wake phrase, background microphone, continuous screen surveillance, or voice playback**.
+Native **Tkinter** desktop program. It doesn't need a question or use your microphone. It examines a consented screenshot or a small number of timestamped frames from a selected screen recording and reports potential problems, on-screen text, and a suggested fix. It does **not** execute or edit code.
 
-## Run on Windows
+## Windows quick start
 
 ```powershell
 cd multimodal-screen-context-assistant
@@ -11,20 +11,41 @@ py -m pip install -r requirements-desktop.txt
 py desktop.py
 ```
 
-Enter your `OPENAI_API_KEY` in the window (or set it in your environment). Default image model is `gpt-4o`; the Model field can be changed.
+For screen recordings, install FFmpeg and make sure **both `ffmpeg` and `ffprobe`** are in your PATH. On Windows: `winget install Gyan.FFmpeg`, then reopen PowerShell.
 
-1. Open your code or program in another window.
-2. In Screen Assistant, check **I allow sending one screenshot**. Nothing is sent before you click Analyze.
-3. Optionally type your question or click **Record question**. If you record, click **Stop recording** to finish. Speech is transcribed **locally with Vosk** and displayed as editable text. The speech model is downloaded on first use from alphacephei.com into `models/`.
-4. Click **Analyze screen**. The assistant window hides briefly so the screenshot captures the work behind it.
-5. Read **Text read from screen** (AI visual transcription), plus **Explanation and suggested fix**. Verify syntax punctuation against the actual editor before applying a fix.
+Set `OPENAI_API_KEY` in your environment or enter it in the window. Default image-capable model is `gpt-4o` (configurable). Turn on the checkbox allowing selected screen/video evidence to be sent to the AI. No data is sent before you opt in and start an action.
 
-Your manually recorded question is sent to the AI as text only when you click Analyze. Microphone audio is not uploaded. The current app uses a single screenshot, not a video history. Its interpretation may be wrong and it never executes or modifies code. The screenshot is held in memory and submitted to the OpenAI API only after explicit per-session permission and a click. Move sensitive content off the screen first.
+The interface has just **three actions**:
 
-## Example check
+- **Watch screen**: starts watching your primary monitor automatically, approximately every 5 seconds. If the screen is unchanged, it avoids repeat API calls when possible. Rechecks even static screens approximately every 45 seconds. Click **Stop watching** to stop captures. This is not continuous video streaming.
+- **Check once**: momentarily hides its window and takes one screen image for analysis.
+- **Open video...**: choose an `.mp4`, `.mov`, `.webm`, or `.mkv` recording, up to ten minutes. Extracts at most twelve representative frames with the project's existing `src.agent.preprocess` pipeline. If the recording includes audio, uses the existing transcription function and shows the speech transcript with findings. Audio failure doesn't prevent visual analysis.
 
-For `def greet_user(name)` without the trailing `:`, the screen transcription should preserve the missing colon and the explanation should identify a likely Python `SyntaxError` on the function definition. The independent local `ast.parse` check runs on AI-transcribed code, never on your original file, so it should be treated as a clue rather than proof.
+The app shows **Issue detected**, **Possible issue**, **No confirmed issue**, or **Not enough evidence**, followed by the AI's transcription and the specific visual evidence / suggested fix. It does **not** assume that every program has a bug. Errors are not guaranteed to be recognized.
+
+### Example: missing colon
+
+```python
+def greet_user(name)
+    print("Hello, " + name)
+
+greet_user("Alex")
+```
+
+The intended result is **Possible issue: Python function definition missing a colon**. The model should transcribe the missing colon accurately, and a local `ast.parse` check on the AI-transcribed code provides a second clue. Because transcription can be wrong, the result is not proof that the real source file has that error.
+
+## Privacy and limitations
+
+- No microphone, wake-word service, voice playback, file editing, or hidden background monitoring. Capturing starts only after explicit permission and button press.
+- **Watch screen** masks its own window; move the application away from code you want analyzed. The masked region cannot be inspected. Only the primary monitor is captured.
+- Each sampled screenshot/frame is sent to the configured OpenAI vision API. If video has audio, the audio is also sent for transcription. Screen and audio data may be sensitive, and model usage may incur costs. Turn off permission or stop watching when finished; an in-flight request might still finish.
+- Only sampled video frames are inspected: short-lived or unsampled errors can be missed. Videos over ten minutes are not supported. Extracted media is stored in a temporary folder and removed after processing; your chosen video file is not modified.
+- Screen text is **AI-generated transcription**, not byte-exact OCR; code punctuation may be wrong. The `ast.parse` check uses that transcription, not the real source file, and must be treated as a hint.
+- The model cannot confirm runtime correctness without execution or traceback evidence. Real Windows screen capture and cloud-model accuracy require a manual desktop test.
 
 ## Tests
 
-`py -m pytest tests/test_desktop.py -q`
+```powershell
+py -m pip install pytest
+py -m pytest tests/test_desktop.py -q
+```

@@ -1,42 +1,191 @@
+"""Tests for proactive observer; all model responses are faked."""
 import json
+import sys
+import types
+from io import BytesIO
+from pathlib import Path
 from types import SimpleNamespace
-from desktop import parse_response, python_syntax_hint, ask_model
+
+from PIL import Image
+import pytest
+
+import desktop
+from desktop import (analyze_video, ask_model, difference_score,
+                     incorporate_syntax_check, parse_response, python_syntax_hint)
 
 SAMPLE = 'def greet_user(name)\n    print("Hello, " + name)\n\ngreet_user("Alex")'
 
 
-def test_missing_colon_is_identified():
+def sample_result(**overrides):
+    data = {'status': 'issue', 'screen_text': SAMPLE, 'code': SAMPLE,
+            'evidence': 'Line 1 has no colon', 'explanation': 'Likely SyntaxError',
+            'fix': 'Add a colon', 'uncertainty': 'No code was executed',
+            'observations': []}
+    data.update(overrides)
+    return data
+
+
+class FakeClient:
+    def __init__(self, result=None):
+        self.calls = []
+        self.result = result or sample_result()
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+            content=json.dumps(self.result)))])
+
+
+def image_bytes(color='white'):
+    stream = BytesIO()
+    Image.new('RGB', (140, 75), color).save(stream, format='PNG')
+    return stream.getvalue()
+
+
+def test_missing_colon_detected_without_running_user_code():
     hint = python_syntax_hint(SAMPLE)
-    assert 'colon' in hint.lower()
+    assert 'missing colon' in hint
     assert 'def greet_user(name):' in hint
 
 
-def test_valid_code_has_no_syntax_warning():
+def test_valid_code_no_syntax_hint():
     assert python_syntax_hint(SAMPLE.replace('def greet_user(name)\n', 'def greet_user(name):\n')) == ''
+    assert python_syntax_hint('print("ok")') == ''
+    assert python_syntax_hint('def [unclear]') == ''
 
 
-def test_response_parsing_preserves_transcription():
-    raw = json.dumps({'screen_text': SAMPLE, 'code': SAMPLE, 'evidence': 'No colon visible',
-                      'explanation': 'Possible syntax error', 'fix': 'Add colon', 'uncertainty': ''})
-    assert parse_response(raw)['screen_text'] == SAMPLE
+def test_structure_and_uncertainty_parsing():
+    report = parse_response(json.dumps(sample_result(observations=[{'time':'0:20','description':'Error dialog'}])))
+    assert report['screen_text'] == SAMPLE
+    assert report['observations'][0]['time'] == '0:20'
+    assert report['status'] == 'issue'
+    assert parse_response('{"status":"nonsense"}')['status'] == 'uncertain'
+    with pytest.raises((ValueError, json.JSONDecodeError)):
+        parse_response('[3,4]')
 
 
-def test_model_gets_image_question_and_explicit_json_mode():
-    calls = []
-    def create(**kwargs):
-        calls.append(kwargs)
-        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps({
-            'screen_text': SAMPLE, 'code': SAMPLE, 'evidence': 'Missing colon',
-            'explanation': 'Syntax error', 'fix': 'Add :', 'uncertainty': ''})))])
-    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
-    result = ask_model(b'fake PNG', client, question='Why does this fail?')
-    assert 'colon' in result['syntax_hint'].lower()
-    assert 'Why does this fail?' in calls[0]['messages'][1]['content'][0]['text']
-    assert calls[0]['response_format'] == {'type': 'json_object'}
-    assert calls[0]['messages'][1]['content'][1]['image_url']['url'].startswith('data:image/png;base64,')
+def test_syntax_overrides_no_issue_to_possible_not_confirmed():
+    report = incorporate_syntax_check(parse_response(json.dumps(sample_result(status='no_issue'))))
+    assert report['status'] == 'possible'
+    assert 'Local check' in report['evidence']
 
 
-def test_no_hotword_or_background_mic():
-    import desktop
+def test_ai_does_not_require_a_question():
+    client = FakeClient()
+    result = ask_model([('now', image_bytes(), 'image/png')], client)
+    assert result['status'] == 'issue'
+    assert result['syntax_hint']
+    kwargs = client.calls[0]
+    assert kwargs['response_format'] == {'type': 'json_object'}
+    messages = kwargs['messages']
+    assert 'OBSERVE' in messages[0]['content']
+    body = messages[1]['content']
+    assert 'Independently inspect' in body[0]['text']
+    assert body[2]['image_url']['url'].startswith('data:image/png;base64,')
+
+
+def test_multiple_frames_include_timestamps():
+    client = FakeClient(sample_result(status='no_issue', code='', screen_text='All good'))
+    report = ask_model([('00:00', b'jpeg bytes', 'image/jpeg'),
+                        ('00:07', b'jpeg bytes', 'image/jpeg')], client)
+    assert report['status'] == 'no_issue'
+    body = client.calls[0]['messages'][1]['content']
+    assert [x['text'] for x in body if x['type']=='text'][1:] == [
+        'Frame timestamp: 00:00', 'Frame timestamp: 00:07']
+
+
+def test_reject_empty_frames_and_invalid_mime():
+    with pytest.raises(ValueError):
+        ask_model([], FakeClient())
+    with pytest.raises(ValueError):
+        ask_model([('now', b'bytes', 'application/x-bad')], FakeClient())
+
+
+def test_screen_change_detected_and_static_screen_skipped():
+    white, black = image_bytes('white'), image_bytes('black')
+    assert difference_score(None, white) == 255.0
+    assert difference_score(white, white) == 0.0
+    assert difference_score(white, black) > 100
+
+
+def prepare_fake_pipeline(monkeypatch, preprocess, duration=15.0):
+    """Unit-test the adapter without needing FFmpeg or the complete repository."""
+    src = types.ModuleType('src')
+    src.__path__ = []
+    agent = types.ModuleType('src.agent')
+    agent.preprocess = preprocess
+    agent.transcribe = lambda bundle, client: None
+    pipeline = types.ModuleType('src.pipeline')
+    pipeline.probe_duration = lambda path: duration
+    monkeypatch.setitem(sys.modules, 'src', src)
+    monkeypatch.setitem(sys.modules, 'src.agent', agent)
+    monkeypatch.setitem(sys.modules, 'src.pipeline', pipeline)
+
+
+def test_video_reuses_existing_pipeline_and_aligns_frames(tmp_path, monkeypatch):
+    video = tmp_path / 'demo.mp4'
+    video.write_bytes(b'fake video')
+    image_file = tmp_path / 'frame.jpg'
+    image_file.write_bytes(b'fake JPEG')
+    called = {}
+
+    def fake_preprocess(path, workdir, **options):
+        called.update(options)
+        return {'duration': 11.0, 'frames': [{'t': 1.0, 'path': str(image_file)}],
+                'audio_present': False}
+
+    prepare_fake_pipeline(monkeypatch, fake_preprocess, duration=11.0)
+    client = FakeClient(sample_result(status='possible', code='',
+                                      observations=[{'time':'00:01','description':'Form changed'}]))
+    report = analyze_video(video, client)
+    assert report['status'] == 'possible'
+    assert report['sampled_frames'] == 1
+    assert called['max_frames'] == desktop.MAX_VIDEO_FRAMES
+    assert client.calls[0]['messages'][1]['content'][1]['text'] == 'Frame timestamp: 00:01'
+
+
+def test_video_audio_failure_does_not_prevent_visual_analysis(tmp_path, monkeypatch):
+    video = tmp_path / 'clip.mp4'
+    video.touch()
+    frame = tmp_path / 'image.jpg'
+    frame.write_bytes(b'frames')
+    prepare_fake_pipeline(monkeypatch, lambda *args, **kwargs: {
+        'duration': 15.0, 'frames': [{'t': 0, 'path': str(frame)}], 'audio_present': True}, duration=15.0)
+    def bad_transcribe(*args, **kwargs):
+        raise RuntimeError('transcription unavailable')
+    monkeypatch.setattr(sys.modules['src.agent'], 'transcribe', bad_transcribe)
+    report = analyze_video(video, FakeClient(sample_result(code='')))
+    assert 'Audio transcription unavailable' in report['audio_warning']
+    assert report['status'] == 'issue'
+
+
+def test_video_rejects_missing_file(tmp_path, monkeypatch):
+    prepare_fake_pipeline(monkeypatch, lambda *args, **kwargs: None)
+    with pytest.raises(FileNotFoundError):
+        analyze_video(tmp_path / 'missing.mp4', FakeClient())
+
+
+
+def test_video_rejects_long_recording_before_extraction(tmp_path, monkeypatch):
+    video = tmp_path / 'too_long.mp4'
+    video.write_bytes(b'fake')
+    def must_not_extract(*args, **kwargs):
+        pytest.fail('Long video should be rejected before extraction')
+    prepare_fake_pipeline(monkeypatch, must_not_extract, duration=601.0)
+    with pytest.raises(ValueError, match='under 10 minutes'):
+        analyze_video(video, FakeClient())
+
+
+def test_no_bug_is_not_misreported_by_ast():
+    code = 'def greet_user(name):\n    print("Hello, " + name)\n\ngreet_user("Alex")'
+    report = incorporate_syntax_check(parse_response(json.dumps(sample_result(
+        status='no_issue', code=code, evidence='No visible error', fix=''))))
+    assert report['status'] == 'no_issue'
+    assert report['syntax_hint'] == ''
+
+
+def test_no_microphone_or_ui_on_import():
+    assert not hasattr(desktop.DesktopAgent, 'toggle_record')
     assert not hasattr(desktop, 'heard_wake_phrase')
     assert callable(desktop.main)

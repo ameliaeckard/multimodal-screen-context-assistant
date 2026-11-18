@@ -1,4 +1,2 @@
 openai>=1.60,<3
 Pillow>=10.0
-vosk==0.3.45
-sounddevice>=0.4.6,<1
