@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.env
+models/
+build/
+dist/
+*.spec
+outputs/sessions/
