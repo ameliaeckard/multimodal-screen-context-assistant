@@ -20,9 +20,17 @@ from tkinter import filedialog, scrolledtext, ttk
 from typing import Any
 
 DEFAULT_MODEL = os.getenv('SCREEN_CONTEXT_MODEL', 'gpt-4o')
-WATCH_INTERVAL_SECONDS = 5
+DEFAULT_SCREEN_FPS = 0.2  # One observation opportunity every five seconds.
+DEFAULT_VIDEO_FPS = 0.5
 RECHECK_UNCHANGED_SECONDS = 45
 MAX_VIDEO_FRAMES = 12
+
+
+def capture_interval_seconds(fps: float) -> float:
+    """Translate a screen sampling rate to seconds; reject invalid values."""
+    if not 0.1 <= fps <= 1.0:
+        raise ValueError('Screen capture rate must be between 0.1 and 1.0 FPS.')
+    return 1.0 / fps
 
 SYSTEM_PROMPT = """You are a read-only screen and screen-recording issue detector.
 Your job is to OBSERVE, not wait for a question. Inspect all supplied images carefully.
@@ -147,18 +155,21 @@ def difference_score(previous: bytes | None, current: bytes) -> float:
 
 
 def analyze_video(video_path: Path, client: Any, *, model: str = DEFAULT_MODEL,
-                  max_frames: int = MAX_VIDEO_FRAMES) -> dict[str, Any]:
+                  max_frames: int = MAX_VIDEO_FRAMES,
+                  fps: float = DEFAULT_VIDEO_FPS) -> dict[str, Any]:
     """Reuse the existing video/audio pipeline; temporary extraction is removed afterward."""
     from src.agent import preprocess, transcribe
     from src.pipeline import probe_duration
     if max_frames < 1 or max_frames > 24:
         raise ValueError('Video frame count must be between 1 and 24.')
+    if not 0.25 <= fps <= 2.0:
+        raise ValueError('Video sampling rate must be between 0.25 and 2.0 FPS.')
     if not video_path.is_file():
         raise FileNotFoundError(video_path)
     if probe_duration(video_path) > 600:
         raise ValueError('For this prototype, use a recording under 10 minutes.')
     with tempfile.TemporaryDirectory(prefix='screen_assistant_') as dirname:
-        bundle = preprocess(video_path, dirname, fps=0.5, max_frames=max_frames,
+        bundle = preprocess(video_path, dirname, fps=fps, max_frames=max_frames,
                             hash_threshold=0, max_width=1600, segment_seconds=30)
         if not bundle['frames']:
             raise ValueError('The recording had no usable frames.')
@@ -192,6 +203,15 @@ class DesktopAgent:
         self.consent = tk.BooleanVar(value=False)
         self.api_key = tk.StringVar()
         self.model_name = tk.StringVar(value=DEFAULT_MODEL)
+        self.screen_fps = tk.DoubleVar(value=DEFAULT_SCREEN_FPS)
+        self.video_fps = tk.DoubleVar(value=DEFAULT_VIDEO_FPS)
+        self.video_frame_limit = tk.IntVar(value=MAX_VIDEO_FRAMES)
+        # Worker threads read this plain float, never Tk variables directly.
+        self.watch_interval_seconds = capture_interval_seconds(DEFAULT_SCREEN_FPS)
+        self.settings_visible = False
+        self.screen_rate_label = tk.StringVar()
+        self.video_rate_label = tk.StringVar()
+        self.frame_limit_label = tk.StringVar()
         self.status = tk.StringVar(value='Ready. No screen capture is active.')
         self.issue_status = tk.StringVar(value='Nothing checked yet')
         self.mask_box: tuple[int, int, int, int] | None = None
@@ -235,6 +255,20 @@ class DesktopAgent:
         self.check_button.pack(side='left', padx=(9, 0))
         self.video_button = ttk.Button(controls, text='Open video...', command=self.open_video, style='App.TButton')
         self.video_button.pack(side='left', padx=(9, 0))
+        self.settings_button = ttk.Button(frame, text='Frame rate settings  ▸',
+                                          command=self.toggle_settings, style='App.TButton')
+        self.settings_button.pack(anchor='w', pady=(0, 5))
+        self.settings_panel = ttk.Frame(frame, style='App.TFrame')
+        self._add_slider(self.settings_panel, 'Screen watch rate', self.screen_fps,
+                         0.1, 1.0, 0.1, self.screen_rate_label)
+        self._add_slider(self.settings_panel, 'Video sampling rate', self.video_fps,
+                         0.25, 2.0, 0.25, self.video_rate_label)
+        self._add_slider(self.settings_panel, 'Max video frames sent to AI', self.video_frame_limit,
+                         4, 24, 1, self.frame_limit_label)
+        ttk.Label(self.settings_panel, text='Higher rates may increase API usage and cost. '
+                  'Changes to the watch rate apply while watching.',
+                  style='App.TLabel', wraplength=670).pack(anchor='w', pady=(2, 7))
+        self._refresh_rate_labels()
         ttk.Label(frame, textvariable=self.status, style='App.TLabel', wraplength=675).pack(anchor='w', pady=(0, 8))
         ttk.Label(frame, textvariable=self.issue_status, style='App.TLabel',
                   font=('Segoe UI', 13, 'bold')).pack(anchor='w', pady=(0, 10))
@@ -250,6 +284,34 @@ class DesktopAgent:
         self.findings.pack(fill='both', expand=True, pady=(5, 0))
         self._set_text(self.screen_text, '(No observation yet)')
         self._set_text(self.findings, 'Watch screen checks periodically after you opt in. Open video analyzes selected recording frames and available audio.')
+
+    def _add_slider(self, parent: ttk.Frame, label: str, variable: tk.Variable,
+                    low: float, high: float, step: float, output: tk.StringVar) -> None:
+        """Small, discrete slider with a readable numeric value beside it."""
+        row = ttk.Frame(parent, style='App.TFrame')
+        row.pack(fill='x', pady=2)
+        ttk.Label(row, text=label, style='App.TLabel', width=27).pack(side='left')
+        tk.Scale(row, from_=low, to=high, resolution=step, orient='horizontal',
+                 variable=variable, showvalue=False, length=220, borderwidth=0,
+                 highlightthickness=0, background='white',
+                 command=lambda _value: self._refresh_rate_labels()).pack(side='left', padx=(6, 10))
+        ttk.Label(row, textvariable=output, style='App.TLabel').pack(side='left')
+
+    def _refresh_rate_labels(self) -> None:
+        screen_fps = round(self.screen_fps.get(), 2)
+        self.watch_interval_seconds = capture_interval_seconds(screen_fps)
+        self.screen_rate_label.set(f'{screen_fps:g} FPS (every {self.watch_interval_seconds:g}s)')
+        self.video_rate_label.set(f'{self.video_fps.get():g} FPS')
+        self.frame_limit_label.set(f'{self.video_frame_limit.get()} frames max')
+
+    def toggle_settings(self) -> None:
+        self.settings_visible = not self.settings_visible
+        if self.settings_visible:
+            self.settings_panel.pack(fill='x', after=self.settings_button, pady=(0, 7))
+            self.settings_button.configure(text='Frame rate settings  ▾')
+        else:
+            self.settings_panel.pack_forget()
+            self.settings_button.configure(text='Frame rate settings  ▸')
 
     @staticmethod
     def _set_text(widget: tk.Text, content: str) -> None:
@@ -287,7 +349,7 @@ class DesktopAgent:
             return
         self.watch_stop.clear()
         self.watch_button.configure(text='Stop watching')
-        self.status.set('Watching every 5 seconds. Unchanged screens are mostly skipped.')
+        self.status.set(f'Watching at {self.screen_fps.get():g} FPS. Unchanged screens are mostly skipped.')
         self.watch_thread = threading.Thread(target=self._watch_worker, args=settings, daemon=True)
         self.watch_thread.start()
 
@@ -317,7 +379,7 @@ class DesktopAgent:
                         self.events.put(('status', 'Watching. Screen unchanged; no new API call.'))
                 except Exception as exc:
                     self.events.put(('error', f'Watch check failed: {type(exc).__name__}: {exc}'))
-                if self.watch_stop.wait(WATCH_INTERVAL_SECONDS):
+                if self.watch_stop.wait(self.watch_interval_seconds):
                     break
         except Exception as exc:
             self.events.put(('error', f'Watcher failed to start: {type(exc).__name__}: {exc}'))
@@ -371,11 +433,14 @@ class DesktopAgent:
             return
         self.busy = True
         self._enable_buttons(False)
-        self.status.set('Analyzing selected video. Only sampled frames and optional audio are sent.')
+        video_fps = float(self.video_fps.get())
+        frame_limit = int(self.video_frame_limit.get())
+        self.status.set(f'Analyzing video at {video_fps:g} FPS (up to {frame_limit} frames).')
         def worker():
             try:
                 from openai import OpenAI
-                result = analyze_video(Path(name), OpenAI(api_key=settings[0], timeout=90), model=settings[1])
+                result = analyze_video(Path(name), OpenAI(api_key=settings[0], timeout=90),
+                                       model=settings[1], fps=video_fps, max_frames=frame_limit)
                 self.events.put(('result', result))
             except Exception as exc:
                 self.events.put(('error', f'Video analysis failed: {type(exc).__name__}: {exc}'))

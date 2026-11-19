@@ -15,11 +15,21 @@ For screen recordings, install FFmpeg and make sure **both `ffmpeg` and `ffprobe
 
 Set `OPENAI_API_KEY` in your environment or enter it in the window. Default image-capable model is `gpt-4o` (configurable). Turn on the checkbox allowing selected screen/video evidence to be sent to the AI. No data is sent before you opt in and start an action.
 
-The interface has just **three actions**:
+The interface has just **three actions**, plus one collapsible **Frame rate settings** section:
 
-- **Watch screen**: starts watching your primary monitor automatically, approximately every 5 seconds. If the screen is unchanged, it avoids repeat API calls when possible. Rechecks even static screens approximately every 45 seconds. Click **Stop watching** to stop captures. This is not continuous video streaming.
+- **Watch screen**: starts checking your primary monitor automatically, at the configured rate (default **0.2 FPS**, or once every five seconds). If the screen is unchanged, it avoids repeat API calls when possible. Rechecks even static screens approximately every 45 seconds. Click **Stop watching** to stop captures. This is not continuous video streaming.
 - **Check once**: momentarily hides its window and takes one screen image for analysis.
-- **Open video...**: choose an `.mp4`, `.mov`, `.webm`, or `.mkv` recording, up to ten minutes. Extracts at most twelve representative frames with the project's existing `src.agent.preprocess` pipeline. If the recording includes audio, uses the existing transcription function and shows the speech transcript with findings. Audio failure doesn't prevent visual analysis.
+- **Open video...**: choose an `.mp4`, `.mov`, `.webm`, or `.mkv` recording, up to ten minutes. Extracts up to the configured number of representative frames (default twelve) with the project's existing `src.agent.preprocess` pipeline. If the recording includes audio, uses the existing transcription function and shows the speech transcript with findings. Audio failure doesn't prevent visual analysis.
+
+Use **Frame rate settings ▸** to reveal three sliders:
+
+| Slider | Range | Default | Effect |
+| --- | --- | --- | --- |
+| Screen watch rate | 0.1–1.0 FPS | 0.2 FPS | How frequently the watcher captures a screenshot and considers making an AI request. Changes apply during an active watch session. |
+| Video sampling rate | 0.25–2.0 FPS | 0.5 FPS | Density of candidate frames extracted from prerecorded videos. |
+| Max video frames sent to AI | 4–24 | 12 | Upper bound on images included in a single video analysis. Higher values can increase cost. |
+
+Note: 0.2 FPS means **one screenshot every five seconds**, not 0.2 video frames per second of continuous streaming. Unchanged screens are generally skipped; static screens get rechecked about every 45 seconds. Higher capture and video rates can increase usage and API costs, and the frame cap can reduce actual submitted FPS in long videos.
 
 The app shows **Issue detected**, **Possible issue**, **No confirmed issue**, or **Not enough evidence**, followed by the AI's transcription and the specific visual evidence / suggested fix. It does **not** assume that every program has a bug. Errors are not guaranteed to be recognized.
 

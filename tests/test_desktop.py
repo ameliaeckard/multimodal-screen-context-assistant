@@ -11,7 +11,8 @@ import pytest
 
 import desktop
 from desktop import (analyze_video, ask_model, difference_score,
-                     incorporate_syntax_check, parse_response, python_syntax_hint)
+                     incorporate_syntax_check, parse_response, python_syntax_hint,
+                     capture_interval_seconds)
 
 SAMPLE = 'def greet_user(name)\n    print("Hello, " + name)\n\ngreet_user("Alex")'
 
@@ -142,6 +143,7 @@ def test_video_reuses_existing_pipeline_and_aligns_frames(tmp_path, monkeypatch)
     assert report['status'] == 'possible'
     assert report['sampled_frames'] == 1
     assert called['max_frames'] == desktop.MAX_VIDEO_FRAMES
+    assert called['fps'] == desktop.DEFAULT_VIDEO_FPS
     assert client.calls[0]['messages'][1]['content'][1]['text'] == 'Frame timestamp: 00:01'
 
 
@@ -189,3 +191,44 @@ def test_no_microphone_or_ui_on_import():
     assert not hasattr(desktop.DesktopAgent, 'toggle_record')
     assert not hasattr(desktop, 'heard_wake_phrase')
     assert callable(desktop.main)
+
+
+def test_capture_rate_interval():
+    assert capture_interval_seconds(0.2) == pytest.approx(5.0)
+    assert capture_interval_seconds(0.5) == pytest.approx(2.0)
+    assert capture_interval_seconds(1.0) == pytest.approx(1.0)
+    with pytest.raises(ValueError, match='Screen capture rate'):
+        capture_interval_seconds(0)
+    with pytest.raises(ValueError, match='Screen capture rate'):
+        capture_interval_seconds(2)
+
+
+def test_video_fps_and_limit_are_forwarded(tmp_path, monkeypatch):
+    video = tmp_path / 'demo.mp4'
+    video.write_bytes(b'fake video')
+    frame = tmp_path / 'frame.jpg'
+    frame.write_bytes(b'fake JPEG')
+    args = {}
+    def fake_preprocess(path, workdir, **kwargs):
+        args.update(kwargs)
+        return {'duration': 2.0, 'frames': [{'t': 0.0, 'path': str(frame)}],
+                'audio_present': False}
+    prepare_fake_pipeline(monkeypatch, fake_preprocess, duration=2)
+    report = analyze_video(video, FakeClient(sample_result(code='')), fps=1.5, max_frames=7)
+    assert report['sampled_frames'] == 1
+    assert args['fps'] == 1.5
+    assert args['max_frames'] == 7
+
+
+def test_invalid_video_sampling_limits_fail_before_extraction(tmp_path, monkeypatch):
+    video = tmp_path / 'demo.mp4'
+    video.touch()
+    def fail_preprocess(*args, **kwargs):
+        pytest.fail('Bad settings should be rejected before extraction')
+    prepare_fake_pipeline(monkeypatch, fail_preprocess, duration=3)
+    with pytest.raises(ValueError, match='Video sampling rate'):
+        analyze_video(video, FakeClient(), fps=0)
+    with pytest.raises(ValueError, match='Video sampling rate'):
+        analyze_video(video, FakeClient(), fps=3)
+    with pytest.raises(ValueError, match='Video frame count'):
+        analyze_video(video, FakeClient(), max_frames=25)
