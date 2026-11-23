@@ -762,7 +762,8 @@ class DesktopAgent:
         if is_negative(utterance):
             self.cancel_review()
             return True
-        if re.search(r"(?i)\b(?:actually|also|instead|change|remove|add|revise|modify)\b", utterance):
+        if (re.search(r"(?i)\b(?:actually|also|instead|change|remove|add|revise|modify)\b", utterance)
+                and not re.search(r"(?i)\b(?:do not|don't|dont|never)\b", utterance)):
             self.revise_review(utterance)
             return True
         self.status.set('Please review the displayed plan. Say yes or no, or use the buttons.')
