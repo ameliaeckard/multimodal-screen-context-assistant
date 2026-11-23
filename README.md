@@ -1,30 +1,48 @@
 # Multimodal Screen-Context Assistant
 
-This repository contains a notebook-derived, read-only multimodal screen-recording prototype and a separate consent-based live screen observer.
+Native, opt-in screen-aware desktop prototype plus a separate screen-recording
+analysis pipeline.
 
-## Test the recording agent
+## Run the native desktop assistant (Windows)
 
-Install Python 3.10+, FFmpeg (ffmpeg and ffprobe on PATH), then run:
+```powershell
+git pull origin main
+py -m pip install -r requirements-desktop.txt
+py desktop.py
+```
 
-    python -m venv .venv
-    .venv\Scripts\Activate.ps1
-    python -m pip install -r requirements.txt
-    streamlit run app.py
+Set `OPENAI_API_KEY` or enter a key in the app. Explicitly allow screen capture.
+The desktop UI can watch for visible issues, retain a bounded task context in RAM,
+answer questions about the area near the pointer, show a side bubble and issue
+highlight, propose grouped GUI actions for your approval, and check outcomes.
+**No clicks or typing occur until the user approves the full action plan.**
 
-Upload a short MP4/MOV/WebM recording. Offline preview extracts keyframes; selecting AI analysis requires an OpenAI API key and sends approved frames/audio to a model. This pipeline is based on the project's original extraction, timestamp alignment, transcription and vision-notebook work.
+Offline voice is optional (`requirements-voice.txt`, local Vosk model).
+An optional approval-gated local MCP stdio adapter uses
+`requirements-mcp.txt` and `python -m src.mcp_server`.
 
-## Test live screen observation
+See [full Windows setup, controls, limitations and tests](README_DESKTOP.md).
 
-Install the Tesseract OCR executable and ensure it is on PATH for local OCR, then run:
+## Screen-recording analysis (original pipeline)
 
-    streamlit run live_demo.py
+Install Python 3.10+, FFmpeg and the core requirements:
 
-Tick capture consent, select Local OCR for on-device text and visible error recognition, and click Observe once or Start watching. The watch mode checks the primary display about every 3 seconds and stops after 15 accepted observations. Select Vision-language model and separately authorize uploads for richer visual descriptions. A provider API key is required.
+```powershell
+py -m pip install -r requirements.txt
+streamlit run app.py
+```
 
-Only run this on a computer with a graphical desktop. Live captures never write screenshot files to disk; the last screenshot remains in Streamlit session memory for change detection until cleared or the session ends. The assistant cannot click, type, or modify code.
+The recording and Streamlit demos are separate and remain read-only.
+Model analysis requires a key and user-approved media uploads.
 
 ## Tests
 
-    python -m pytest -q
+```powershell
+py -m pip install pytest
+py -m pytest -q
+```
 
-Local OCR can flag visible Python tracebacks and form errors, but it cannot reliably identify semantic bugs or provide trustworthy semantic descriptions. The cloud vision mode has not been validated on a complete annotated evaluation dataset. No model training is included. Continue validating with 20–50 human-labeled clips.
+A vision model cannot guarantee detection or diagnosis of every error.
+Voice, overlays, real screen capture, and mouse automation also require
+manual validation on Windows. The blue agent cursor is a visual marker,
+not a second independent operating-system pointer.

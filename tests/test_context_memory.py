@@ -16,7 +16,7 @@ def test_memory_selects_relevant_issue_and_deduplicates():
 def test_context_does_not_retain_raw_screen_text():
     memory = SessionMemory(max_events=2)
     memory.record({"status": "issue", "task": "Edit form", "screen_text": "private full screen transcript",
-                   "evidence": "Failed validation"}, now=100)
+                   "evidence": "Failed validation"})
     assert "private full screen transcript" not in str(memory.graph())
     assert "Failed validation" in memory.context()
 

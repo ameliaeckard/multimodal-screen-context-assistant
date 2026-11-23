@@ -1,7 +1,4 @@
-"""Opt-in screen / video issue observer. Native desktop app: python desktop.py.
-
-No wake word, question, microphone, or automatic code editing.
-"""
+"""Opt-in screen observer with contextual memory, voice and approved desktop actions."""
 from __future__ import annotations
 
 import ast
@@ -20,6 +17,10 @@ from tkinter import filedialog, scrolledtext, ttk
 from typing import Any
 
 from src.context_memory import SessionMemory
+from src.desktop_overlay import DesktopOverlay
+from src.voice import VoiceListener
+from src.computer_use import request_plan, describe_step, execute
+from src.skills import load_skill
 
 DEFAULT_MODEL = os.getenv('SCREEN_CONTEXT_MODEL', 'gpt-4o')
 DEFAULT_SCREEN_FPS = 0.2  # One observation opportunity every five seconds.
@@ -131,7 +132,7 @@ def ask_model(frames: list[tuple[str, bytes, str]], client: Any,
         model=model,
         max_completion_tokens=1600,
         response_format={'type': 'json_object'},
-        messages=[{'role': 'system', 'content': SYSTEM_PROMPT},
+        messages=[{'role': 'system', 'content': SYSTEM_PROMPT + '\nLocal observe skill:\n' + load_skill('observe-anomalies')},
                   {'role': 'user', 'content': payload}],
     )
     raw = response.choices[0].message.content
@@ -146,8 +147,10 @@ def capture_png(mask: tuple[int, int, int, int] | None = None) -> bytes:
     from PIL import ImageGrab, ImageDraw
     screenshot = ImageGrab.grab().convert('RGB')
     if mask:
-        # Do not let the assistant analyze its own earlier output as if it were an error.
-        ImageDraw.Draw(screenshot).rectangle(mask, fill='white')
+        # Exclude this application's own windows from observations.
+        masks = [mask] if len(mask) == 4 and isinstance(mask[0], int) else mask
+        for rectangle in masks:
+            ImageDraw.Draw(screenshot).rectangle(rectangle, fill='white')
     buffer = BytesIO()
     screenshot.save(buffer, format='PNG')
     return buffer.getvalue()
@@ -225,9 +228,15 @@ class DesktopAgent:
         self.frame_limit_label = tk.StringVar()
         self.status = tk.StringVar(value='Ready. No screen capture is active.')
         self.issue_status = tk.StringVar(value='Nothing checked yet')
-        self.mask_box: tuple[int, int, int, int] | None = None
+        self.mask_box: tuple | None = None
+        self.voice: VoiceListener | None = None
+        self.last_result: dict[str, Any] | None = None
+        self.query_text = tk.StringVar()
+        self.action_stop = threading.Event()
+        self.plan_settings: tuple[str, str] | None = None
         self.closed = False
         self._build_ui()
+        self.overlay = DesktopOverlay(self.root, self.propose_plan)
         self.root.after(200, self._poll)
         self.root.protocol('WM_DELETE_WINDOW', self.close)
 
@@ -247,7 +256,7 @@ class DesktopAgent:
         frame.pack(fill='both', expand=True)
         ttk.Label(frame, text='Screen Assistant', style='App.TLabel',
                   font=('Segoe UI', 19, 'bold')).pack(anchor='w')
-        ttk.Label(frame, text='Watches for visible problems. No question or microphone required.',
+        ttk.Label(frame, text='Visual help for any application. Voice and desktop actions are opt-in.',
                   style='App.TLabel').pack(anchor='w', pady=(4, 12))
         settings = ttk.Frame(frame, style='App.TFrame')
         settings.pack(fill='x', pady=(0, 8))
@@ -266,6 +275,16 @@ class DesktopAgent:
         self.check_button.pack(side='left', padx=(9, 0))
         self.video_button = ttk.Button(controls, text='Open video...', command=self.open_video, style='App.TButton')
         self.video_button.pack(side='left', padx=(9, 0))
+        query_row = ttk.Frame(frame, style='App.TFrame')
+        query_row.pack(fill='x', pady=(2, 8))
+        ttk.Entry(query_row, textvariable=self.query_text, width=29).pack(side='left', fill='x', expand=True)
+        self.ask_button = ttk.Button(query_row, text='Ask at cursor', command=self.ask_at_cursor, style='App.TButton')
+        self.ask_button.pack(side='left', padx=(6, 0))
+        self.voice_button = ttk.Button(query_row, text='Voice: off', command=self.toggle_voice, style='App.TButton')
+        self.voice_button.pack(side='left', padx=(6, 0))
+        ttk.Button(query_row, text='Memory', command=self.show_memory, style='App.TButton').pack(side='left', padx=(6, 0))
+        self.stop_action_button = ttk.Button(query_row, text='STOP actions', command=self.stop_actions, style='App.TButton')
+        self.stop_action_button.pack(side='left', padx=(6, 0))
         self.settings_button = ttk.Button(frame, text='Frame rate settings  ▸',
                                           command=self.toggle_settings, style='App.TButton')
         self.settings_button.pack(anchor='w', pady=(0, 5))
@@ -330,6 +349,11 @@ class DesktopAgent:
         widget.insert('1.0', content)
 
     def _consent_changed(self) -> None:
+        if not self.consent.get():
+            self.action_stop.set()
+            if self.voice:
+                self.voice.stop()
+                self.voice_button.configure(text='Voice: off')
         if not self.consent.get() and self.watching:
             self.stop_watching()
             self.status.set('Permission withdrawn. Watching stopped; an in-flight request may finish.')
@@ -408,6 +432,7 @@ class DesktopAgent:
         self.busy = True
         self._enable_buttons(False)
         self.status.set('Capturing your screen...')
+        self.overlay.dismiss()
         self.root.withdraw()
         self.root.after(450, lambda: self._capture_once(*settings))
 
@@ -459,13 +484,245 @@ class DesktopAgent:
                 self.events.put(('error', f'Video analysis failed: {type(exc).__name__}: {exc}'))
         threading.Thread(target=worker, daemon=True).start()
 
+
+    def ask_at_cursor(self) -> None:
+        question = self.query_text.get().strip() or "This doesn't look right. Can you investigate here?"
+        self._ask_at_cursor(question)
+
+    def _ask_at_cursor(self, question: str) -> None:
+        if self.busy:
+            self.status.set('Another analysis is already running.')
+            return
+        if self.watching:
+            self.stop_watching()
+        settings = self._settings()
+        if settings is None:
+            return
+        cursor = (self.root.winfo_pointerx(), self.root.winfo_pointery())
+        self.busy = True
+        self._enable_buttons(False)
+        self.overlay.dismiss()
+        self.status.set('Inspecting the area near your cursor with recent task context...')
+        self.root.withdraw()
+        self.root.after(400, lambda: self._capture_question(*settings, question, cursor))
+
+    def _capture_question(self, key: str, model: str, question: str,
+                          cursor: tuple[int, int]) -> None:
+        try:
+            screenshot = capture_png()
+        except Exception as exc:
+            self.events.put(('error', 'Unable to capture screen: ' + str(exc)))
+            screenshot = None
+        finally:
+            self.root.deiconify()
+        if screenshot is None:
+            return
+
+        def worker():
+            try:
+                from openai import OpenAI
+                result = ask_model([('now', screenshot, 'image/png')],
+                                   OpenAI(api_key=key, timeout=60), model=model,
+                                   context=self.memory.context(question),
+                                   question=question, pointer=cursor)
+                # If the model cannot localize the issue, point to the user-selected area.
+                if result.get('region') is None:
+                    from PIL import Image
+                    with Image.open(BytesIO(screenshot)) as im:
+                        width, height = im.size
+                    if width and height and 0 <= cursor[0] < width and 0 <= cursor[1] < height:
+                        left = max(0, cursor[0]-65)
+                        top = max(0, cursor[1]-45)
+                        right = min(width, cursor[0]+65)
+                        bottom = min(height, cursor[1]+45)
+                        result['region'] = [round(1000*left/width), round(1000*top/height),
+                                            round(1000*right/width), round(1000*bottom/height)]
+                result['user_question'] = question
+                self.events.put(('result', result))
+            except Exception as exc:
+                self.events.put(('error', f'Question failed: {type(exc).__name__}: {exc}'))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def toggle_voice(self) -> None:
+        if self.voice and self.voice.running:
+            self.voice.stop()
+            self.voice_button.configure(text='Voice: off')
+            self.status.set('Microphone disabled.')
+            return
+        if not self.consent.get():
+            self.status.set('Enable capture consent before activating the microphone.')
+            return
+        self.voice = VoiceListener(lambda question: self.events.put(('voice_question', question)),
+                                   lambda status: self.events.put(('voice_status', status)))
+        try:
+            self.voice.start()
+        except Exception as exc:
+            self.status.set(str(exc))
+            return
+        self.voice_button.configure(text='Voice: on')
+
+    def show_memory(self) -> None:
+        window = tk.Toplevel(self.root)
+        window.title('Session memory (ephemeral)')
+        window.geometry('560x400')
+        view = scrolledtext.ScrolledText(window, wrap='word')
+        view.pack(fill='both', expand=True, padx=12, pady=10)
+        graph = self.memory.graph()
+        lines = ['Inferred user task: ' + (graph['task'] or 'unknown'), '']
+        for row in graph['events']:
+            lines.append(f"[{row['status']}] {row['application'] or 'unknown app'}: {row['evidence'] or row['task']}")
+        view.insert('1.0', '\n'.join(lines))
+        view.configure(state='disabled')
+        def clear():
+            self.memory.clear()
+            window.destroy()
+            self.status.set('Session memory cleared.')
+        ttk.Button(window, text='Clear all session memory', command=clear).pack(pady=(0, 10))
+
+    def propose_plan(self) -> None:
+        if not self.last_result:
+            self.status.set('Observe or ask about an issue first.')
+            return
+        if self.busy:
+            self.status.set('Finish the current operation first.')
+            return
+        if self.watching:
+            self.stop_watching()
+        settings = self._settings()
+        if settings is None:
+            return
+        self.plan_settings = settings
+        self.busy = True
+        self._enable_buttons(False)
+        self.overlay.dismiss()
+        self.status.set('Drafting a proposed plan. No actions will run before approval.')
+        self.root.withdraw()
+        self.root.after(400, self._capture_plan)
+
+    def _capture_plan(self) -> None:
+        try:
+            screenshot = capture_png()
+        except Exception as exc:
+            self.events.put(('error', 'Cannot inspect screen for plan: ' + str(exc)))
+            screenshot = None
+        finally:
+            self.root.deiconify()
+        if screenshot is None or self.plan_settings is None:
+            return
+        from PIL import Image
+        with Image.open(BytesIO(screenshot)) as img:
+            width, height = img.size
+        key, model = self.plan_settings
+        issue = (self.last_result or {}).get('evidence', '') or 'Investigate this issue.'
+
+        def worker():
+            try:
+                from openai import OpenAI
+                plan = request_plan(screenshot, OpenAI(api_key=key, timeout=60), model=model,
+                                    issue=issue, context=self.memory.context(issue),
+                                    width=width, height=height)
+                self.events.put(('plan_ready', plan))
+            except Exception as exc:
+                self.events.put(('error', f'Planning failed: {type(exc).__name__}: {exc}'))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def show_plan(self, plan: dict) -> None:
+        dialog = tk.Toplevel(self.root)
+        dialog.title('Review and approve desktop changes')
+        dialog.geometry('610x450')
+        dialog.attributes('-topmost', True)
+        dialog.transient(self.root)
+        container = ttk.Frame(dialog, padding=18, style='App.TFrame')
+        container.pack(fill='both', expand=True)
+        ttk.Label(container, text='No action has been taken yet.',
+                  style='App.TLabel', font=('Segoe UI', 12, 'bold')).pack(anchor='w')
+        details = plan['summary'] + '\n\n' + ('Uncertainty: ' + plan['uncertainty'] if plan['uncertainty'] else '')
+        if plan['steps']:
+            details += '\n\nProposed changes (in order):\n' + '\n'.join(
+                f"{index}. {describe_step(step)}" for index, step in enumerate(plan['steps'], 1))
+        else:
+            details += '\n\nNo safe automated changes were proposed. Please review manually.'
+        text_area = scrolledtext.ScrolledText(container, wrap='word', height=14)
+        text_area.pack(fill='both', expand=True, pady=(12, 14))
+        text_area.insert('1.0', details)
+        text_area.configure(state='disabled')
+        ttk.Label(container, text='Approval covers only the listed steps. The real mouse pointer may move.',
+                  style='App.TLabel', wraplength=550).pack(anchor='w')
+        controls = ttk.Frame(container, style='App.TFrame')
+        controls.pack(fill='x', pady=(8, 0))
+        def approve():
+            dialog.destroy()
+            self.run_approved_plan(plan)
+        button = ttk.Button(controls, text='Approve entire plan', command=approve)
+        button.pack(side='left')
+        if not plan['steps']:
+            button.configure(state='disabled')
+        ttk.Button(controls, text='Cancel', command=dialog.destroy).pack(side='right')
+
+    def run_approved_plan(self, plan: dict) -> None:
+        """Only entered from the plan dialog's Approve button."""
+        if self.busy or not self.consent.get() or not self.plan_settings:
+            self.status.set('Cannot execute without active consent and idle agent.')
+            return
+        self.action_stop.clear()
+        self.busy = True
+        self._enable_buttons(False)
+        self.status.set('Executing approved steps. STOP actions or move mouse to upper-left to abort.')
+        steps = list(plan['steps'])
+        def worker():
+            try:
+                count = execute(steps, stop=self.action_stop,
+                                on_step=lambda point: self.events.put(('agent_cursor', point)))
+                self.events.put(('action_done', (count, len(steps))))
+            except Exception as exc:
+                self.events.put(('error', f'Action stopped: {type(exc).__name__}: {exc}'))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def stop_actions(self) -> None:
+        self.action_stop.set()
+        self.overlay.hide_cursor()
+        self.status.set('Stop requested. The current input may finish; no further steps will begin.')
+
+    def _verify_actions(self) -> None:
+        try:
+            screenshot = capture_png()
+        except Exception as exc:
+            self.events.put(('error', f'Post-action capture failed: {exc}'))
+            screenshot = None
+        finally:
+            self.root.deiconify()
+        if screenshot is None or not self.plan_settings:
+            return
+        key, model = self.plan_settings
+        def worker():
+            try:
+                from openai import OpenAI
+                result = ask_model([('after approved changes', screenshot, 'image/png')],
+                                   OpenAI(api_key=key, timeout=60), model=model,
+                                   context=self.memory.context(),
+                                   question='Check the visible result of the approved changes. '
+                                            'Do not assume success without evidence.')
+                result['user_question'] = 'Post-action verification'
+                self.events.put(('result', result))
+            except Exception as exc:
+                self.events.put(('error', f'Verification failed: {type(exc).__name__}: {exc}'))
+        threading.Thread(target=worker, daemon=True).start()
+
     def _enable_buttons(self, enabled: bool) -> None:
         state = 'normal' if enabled else 'disabled'
-        for button in (self.watch_button, self.check_button, self.video_button):
+        for button in (self.watch_button, self.check_button, self.video_button, self.ask_button):
             button.configure(state=state)
 
     def _show_result(self, data: dict[str, Any]) -> None:
         self.memory.record(data)
+        self.last_result = data
+        if data.get('user_question'):
+            self.overlay.notify('Here is what I found',
+                                data.get('explanation') or data.get('evidence') or 'No issue confirmed.',
+                                data.get('region'), force=True)
+        elif data.get('status') in ('issue', 'possible') and data.get('evidence'):
+            self.overlay.notify("Hey, this doesn't look right.",
+                                data.get('explanation') or data['evidence'], data.get('region'))
         labels = {'issue': 'Issue detected', 'possible': 'Possible issue',
                   'no_issue': 'No confirmed issue', 'uncertain': 'Not enough evidence'}
         self.issue_status.set(labels.get(data['status'], 'Not enough evidence'))
@@ -489,16 +746,20 @@ class DesktopAgent:
         if data.get('audio_warning'):
             lines.append(data['audio_warning'])
         self._set_text(self.findings, '\n\n'.join(lines) or 'No specific problem confirmed from this evidence.')
-        self.status.set('Observation finished. Verify AI-transcribed punctuation before changing code.')
+        self.status.set('Observation finished. Review all suggestions before approving any changes.')
 
     def _poll(self) -> None:
         if self.closed:
             return
+        masks = []
         if self.root.state() == 'normal':
-            # Mask the assistant UI while watching, rather than feeding its own output to the model.
-            self.mask_box = (self.root.winfo_rootx(), self.root.winfo_rooty(),
-                             self.root.winfo_rootx() + self.root.winfo_width(),
-                             self.root.winfo_rooty() + self.root.winfo_height())
+            masks.append((self.root.winfo_rootx(), self.root.winfo_rooty(),
+                          self.root.winfo_rootx() + self.root.winfo_width(),
+                          self.root.winfo_rooty() + self.root.winfo_height()))
+        bubble = self.overlay.bubble_box
+        if bubble:
+            masks.append(bubble)
+        self.mask_box = tuple(masks) if masks else None
         for _ in range(30):
             try:
                 kind, value = self.events.get_nowait()
@@ -510,6 +771,7 @@ class DesktopAgent:
                     self.busy = False
                     self._enable_buttons(True)
             elif kind == 'error':
+                self.overlay.hide_cursor()
                 self.status.set(str(value))
                 if self.busy:
                     self.busy = False
@@ -519,11 +781,33 @@ class DesktopAgent:
                 self.watch_button.configure(text='Watch screen')
             elif kind == 'status' and self.watching:
                 self.status.set(str(value))
+            elif kind == 'voice_question':
+                self.query_text.set(str(value))
+                self._ask_at_cursor(str(value))
+            elif kind == 'voice_status':
+                self.status.set(str(value))
+                if self.voice and not self.voice.running:
+                    self.voice_button.configure(text='Voice: off')
+            elif kind == 'plan_ready':
+                self.busy = False
+                self._enable_buttons(True)
+                self.show_plan(value)
+            elif kind == 'agent_cursor':
+                self.overlay.show_cursor(*value)
+            elif kind == 'action_done':
+                self.overlay.hide_cursor()
+                self.status.set(f'Completed {value[0]} of {value[1]} approved steps. Checking the result...')
+                self.root.withdraw()
+                self.root.after(400, self._verify_actions)
         self.root.after(200, self._poll)
 
     def close(self) -> None:
         self.closed = True
         self.watch_stop.set()
+        self.action_stop.set()
+        if self.voice:
+            self.voice.stop()
+        self.overlay.close()
         self.root.destroy()
 
 

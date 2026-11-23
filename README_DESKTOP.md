@@ -1,61 +1,102 @@
-# Screen Assistant: proactive issue observer
+# Native Screen Assistant: contextual desktop prototype
 
-Native **Tkinter** desktop program. It doesn't need a question or use your microphone. It examines a consented screenshot or a small number of timestamped frames from a selected screen recording and reports potential problems, on-screen text, and a suggested fix. It does **not** execute or edit code.
+The native Windows Tkinter application now offers **opt-in** screen observation
+and video analysis, **session context memory**, desktop issue popups and highlights,
+cursor-guided questions, optional offline **"Hey Chat"** voice input, and
+**human-approved** mouse/keyboard action proposals.
 
-## Windows quick start
+## Install on Windows
 
 ```powershell
-cd multimodal-screen-context-assistant
 git pull origin main
 py -m pip install -r requirements-desktop.txt
 py desktop.py
 ```
 
-For screen recordings, install FFmpeg and make sure **both `ffmpeg` and `ffprobe`** are in your PATH. On Windows: `winget install Gyan.FFmpeg`, then reopen PowerShell.
+Enter your OpenAI API key (or set `OPENAI_API_KEY`) and enable the capture checkbox.
+The assistant uses the configured vision model to interpret images. It does not
+require integrations with the programs visible on the screen.
 
-Set `OPENAI_API_KEY` in your environment or enter it in the window. Default image-capable model is `gpt-4o` (configurable). Turn on the checkbox allowing selected screen/video evidence to be sent to the AI. No data is sent before you opt in and start an action.
+## Try the features
 
-The interface has just **three actions**, plus one collapsible **Frame rate settings** section:
+1. Click **Watch screen** and reproduce a visible warning or failed operation.
+   A notification bubble should appear on the side. If the model returns a valid
+   normalized `region` rectangle, a transparent orange border highlights it.
+2. Move your mouse over a suspicious element, type a question into the small
+   field, and click **Ask at cursor**. It sends the screenshot, cursor position,
+   and a few relevant session events to the model. Watching pauses for questions.
+3. Click **Memory** to inspect the inferred task and bounded event summaries,
+   or **Clear all session memory** to discard them. Memory is in RAM only.
+4. On an issue bubble, click **Investigate** to ask the model for a proposed
+   batch of actions. Read **all** steps in the approval window. **Cancel** does
+   nothing. **Approve entire plan** runs just those steps; then the assistant
+   rechecks the screen. **STOP actions** stops before the next step.
+5. During approved mouse actions on Windows, the blue agent marker appears
+   near the target and disappears after the plan ends. This is a *visual second
+   cursor*, not an independent OS pointer. `pyautogui` still briefly moves the
+   real pointer because standard Windows GUI automation uses the active pointer.
+   Moving the mouse into the top-left corner triggers PyAutoGUI's failsafe.
 
-- **Watch screen**: starts checking your primary monitor automatically, at the configured rate (default **0.2 FPS**, or once every five seconds). If the screen is unchanged, it avoids repeat API calls when possible. Rechecks even static screens approximately every 45 seconds. Click **Stop watching** to stop captures. This is not continuous video streaming.
-- **Check once**: momentarily hides its window and takes one screen image for analysis.
-- **Open video...**: choose an `.mp4`, `.mov`, `.webm`, or `.mkv` recording, up to ten minutes. Extracts up to the configured number of representative frames (default twelve) with the project's existing `src.agent.preprocess` pipeline. If the recording includes audio, uses the existing transcription function and shows the speech transcript with findings. Audio failure doesn't prevent visual analysis.
+### Optional offline voice activation
 
-Use **Frame rate settings ▸** to reveal three sliders:
+Install optional libraries:
 
-| Slider | Range | Default | Effect |
-| --- | --- | --- | --- |
-| Screen watch rate | 0.1–1.0 FPS | 0.2 FPS | How frequently the watcher captures a screenshot and considers making an AI request. Changes apply during an active watch session. |
-| Video sampling rate | 0.25–2.0 FPS | 0.5 FPS | Density of candidate frames extracted from prerecorded videos. |
-| Max video frames sent to AI | 4–24 | 12 | Upper bound on images included in a single video analysis. Higher values can increase cost. |
-
-Note: 0.2 FPS means **one screenshot every five seconds**, not 0.2 video frames per second of continuous streaming. Unchanged screens are generally skipped; static screens get rechecked about every 45 seconds. Higher capture and video rates can increase usage and API costs, and the frame cap can reduce actual submitted FPS in long videos.
-
-The app shows **Issue detected**, **Possible issue**, **No confirmed issue**, or **Not enough evidence**, followed by the AI's transcription and the specific visual evidence / suggested fix. It does **not** assume that every program has a bug. Errors are not guaranteed to be recognized.
-
-### Example: missing colon
-
-```python
-def greet_user(name)
-    print("Hello, " + name)
-
-greet_user("Alex")
+```powershell
+py -m pip install -r requirements-voice.txt
 ```
 
-The intended result is **Possible issue: Python function definition missing a colon**. The model should transcribe the missing colon accurately, and a local `ast.parse` check on the AI-transcribed code provides a second clue. Because transcription can be wrong, the result is not proof that the real source file has that error.
+Download an **English Vosk acoustic model** from
+https://alphacephei.com/vosk/models and extract it to a folder. Set its path:
 
-## Privacy and limitations
+```powershell
+$env:SCREEN_CONTEXT_VOSK_MODEL="C:\\path\\to\\vosk-model-small-en-us-0.15"
+py desktop.py
+```
 
-- No microphone, wake-word service, voice playback, file editing, or hidden background monitoring. Capturing starts only after explicit permission and button press.
-- **Watch screen** masks its own window; move the application away from code you want analyzed. The masked region cannot be inspected. Only the primary monitor is captured.
-- Each sampled screenshot/frame is sent to the configured OpenAI vision API. If video has audio, the audio is also sent for transcription. Screen and audio data may be sensitive, and model usage may incur costs. Turn off permission or stop watching when finished; an in-flight request might still finish.
-- Only sampled video frames are inspected: short-lived or unsampled errors can be missed. Videos over ten minutes are not supported. Extracted media is stored in a temporary folder and removed after processing; your chosen video file is not modified.
-- Screen text is **AI-generated transcription**, not byte-exact OCR; code punctuation may be wrong. The `ast.parse` check uses that transcription, not the real source file, and must be treated as a hint.
-- The model cannot confirm runtime correctness without execution or traceback evidence. Real Windows screen capture and cloud-model accuracy require a manual desktop test.
+Click **Voice: off** to opt in to microphone listening. Say
+**"Hey Chat, what's wrong here?"** while pointing at the area.
+You can also say "Hey Chat" and then a follow-up utterance. Click **Voice: on**
+to disable the microphone. Speech recognition is local through Vosk;
+screenshots sent for model analysis are remote under your separate opt-in.
+This is a baseline utterance-based wake phrase detector, not a dedicated
+always-on wake-word model. Test activation in your actual environment.
+
+### Scope, safety, and limitations
+
+- Never silently clicks, types, submits, deletes, pays, or alters an application.
+  An explicit grouped approval is required before actions start.
+- The model is asked to avoid destructive or sensitive operations, but a visual
+  model can still propose imperfect plans. Review every click coordinate and
+  keyboard step. Steps are structurally allowlisted but not independently proven safe.
+- No background app integrations, file scraping, or application API access.
+  An optional local MCP stdio server can run independently. Install via
+  `py -m pip install -r requirements-mcp.txt`, then configure an MCP client
+  to start `py -m src.mcp_server`. It exposes action proposal staging
+  and execution only after a local physical-desktop approval dialog.
+  It does not access the GUI application's in-memory task context.
+- The Windows overlay uses click-through transparent top-level windows.
+  On non-Windows systems, the bubble works but highlights and the blue
+  ghost cursor are intentionally disabled to avoid blocking mouse input.
+- Screen region coordinates are model-estimated; multi-monitor layouts and
+  Windows display scaling may require calibration. Current capture is for
+  the primary display.
+- Model inference is not proof of correctness. Memory retains short derived
+  event summaries, not raw screenshots or full transcribed screen text.
+  It stays in memory and is discarded when the program exits.
+- Do not activate screen monitoring or voice in the presence of other
+  people's private information without consent. Disable capture and voice
+  before working with passwords or sensitive data.
+- The assistant cannot recover a step that already made an irreversible
+  change, and STOP takes effect between actions, not in the middle of typing.
 
 ## Tests
 
 ```powershell
 py -m pip install pytest
-py -m pytest tests/test_desktop.py -q
+py -m pytest -q
 ```
+
+Manual Windows smoke test: screenshot permission, watch for an error, side
+notification and click-through highlight, cursor question, memory clearing,
+offline voice opt-in, approve a harmless task (e.g. click a blank editor field),
+blue marker display, STOP and post-action verification.
