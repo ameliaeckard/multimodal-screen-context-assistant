@@ -13,6 +13,22 @@ import time
 from pathlib import Path
 from typing import Callable
 
+# A distinct event, not a phrase to forward to the vision model.
+END_CONVERSATION = object()
+
+
+def is_signoff(utterance: str) -> bool:
+    """Only close on a brief, standalone farewell, not a passing mention."""
+    normalized = " ".join(re.findall(r"[a-z0-9]+", utterance.lower().replace("’", "").replace("\x27", "")))
+    return normalized in {
+        "thank you", "thanks", "thank you iris", "thanks iris",
+        "thank you thats all", "thanks thats all", "thank you that is all",
+        "thats all", "that is all", "thats it", "all done",
+        "no more questions", "nothing else", "goodbye", "bye iris",
+        "goodbye iris", "end conversation", "end the conversation",
+        "stop listening", "you can stop listening now",
+    }
+
 
 class WakePhrase:
     """Recognize a whole-word wake name; allow contextual follow-ups briefly."""
@@ -37,10 +53,16 @@ class WakePhrase:
         wake = re.search(r"(?<![a-z])" + re.escape(self.phrase) + r"(?![a-z])", words)
         if wake:
             question = words[wake.end():].strip()
+            if is_signoff(question):
+                self.reset()
+                return END_CONVERSATION
             self.arm(now=current)
             return question or None
-        # While a conversation is active, the user can ask follow-ups naturally.
+        # Only treat farewells as session-ending while a follow-up is active.
         if current <= self.until and self.until > 0:
+            if is_signoff(words):
+                self.reset()
+                return END_CONVERSATION
             self.arm(now=current)
             return words
         self.reset()
@@ -52,9 +74,11 @@ class VoiceListener:
 
     def __init__(self, on_question: Callable[[str], None],
                  on_status: Callable[[str], None], model_dir: str | None = None,
-                 wake_phrase: str | None = None):
+                 wake_phrase: str | None = None,
+                 on_end: Callable[[], None] | None = None):
         self.on_question = on_question
         self.on_status = on_status
+        self.on_end = on_end or (lambda: None)
         self.model_dir = model_dir or os.getenv("SCREEN_CONTEXT_VOSK_MODEL", "")
         self.wake_phrase = wake_phrase or os.getenv("SCREEN_CONTEXT_WAKE_WORD", "iris")
         self.detector = WakePhrase(self.wake_phrase)
@@ -118,7 +142,10 @@ class VoiceListener:
                     if recognizer.AcceptWaveform(bytes(audio)):
                         utterance = json.loads(recognizer.Result()).get("text", "")
                         question = self.detector.feed(utterance)
-                        if question:
+                        if question is END_CONVERSATION:
+                            # Leave the mic enabled but require "Iris" to start another chat.
+                            self.on_end()
+                        elif question:
                             # Suspend before queueing: avoids a second request while working.
                             self.suspend()
                             self.on_question(question)

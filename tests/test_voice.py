@@ -55,3 +55,39 @@ def test_speech_worker_reports_done(monkeypatch):
     assert completed.wait(3)
     speech._thread.join(timeout=1)
     assert not speech.speaking
+
+def test_signoff_closes_followups_until_wake_word():
+    from src.voice import END_CONVERSATION
+    listener = WakePhrase()
+    assert listener.feed("iris what is happening here", now=10) == "what is happening here"
+    assert listener.feed("thank you that's all", now=12) is END_CONVERSATION
+    assert listener.until == 0
+    assert listener.feed("and change it", now=13) is None
+    assert listener.feed("iris what else", now=14) == "what else"
+
+
+def test_similar_signoffs_and_idle_mic():
+    from src.voice import END_CONVERSATION
+    for phrase in ("thanks", "that's it", "goodbye", "nothing else",
+                   "thank you that is all", "end conversation", "stop listening"):
+        listener = WakePhrase()
+        assert listener.feed(phrase, now=10) is None  # not a wake command
+        listener.feed("iris can you explain", now=11)
+        assert listener.feed(phrase, now=12) is END_CONVERSATION
+        assert listener.feed("unrelated chatter", now=13) is None
+
+
+def test_embedded_thanks_does_not_end_conversation():
+    from src.voice import END_CONVERSATION
+    listener = WakePhrase()
+    listener.feed("iris explain this", now=10)
+    answer = listener.feed("thanks can you also fix the other one", now=12)
+    assert answer != END_CONVERSATION
+    assert "other one" in answer
+
+
+def test_wake_prefixed_signoff():
+    from src.voice import END_CONVERSATION
+    listener = WakePhrase()
+    assert listener.feed("iris thanks that's all", now=10) is END_CONVERSATION
+    assert listener.feed("what now", now=11) is None

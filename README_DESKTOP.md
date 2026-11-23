@@ -64,6 +64,14 @@ you can say **"And rename the function"** without repeating her name.
 Outside that window, say **"Iris"** first. You can optionally set
 `SCREEN_CONTEXT_WAKE_WORD` to a different phrase.
 
+To **end the current conversation** early, say **"Thank you, that's all"**,
+**"That's it"**, **"Goodbye"**, or **"Stop listening"**. Iris will close
+the follow-up window without calling the AI, show **"Listening for Iris..."**,
+and ignore ordinary background speech until you say the wake phrase again.
+The microphone remains in wake-word mode (for a full microphone shutdown,
+click **Voice: on** to switch voice off). Saying "thanks" in a longer
+question does not end your conversation.
+
 Voice status is shown in the main application and a small screen-side pill.
 Uncheck **Speak Iris replies aloud** to make the assistant text-only, or use
 **Stop speaking**. Clicking **Voice: on** turns the mic off.
@@ -82,6 +90,10 @@ real-world activation accuracy.
 - The model is asked to avoid destructive or sensitive operations, but a visual
   model can still propose imperfect plans. Review every click coordinate and
   keyboard step. Steps are structurally allowlisted but not independently proven safe.
+  If a proposed keyboard shortcut is unsupported, the planner requests a new
+  safe proposal once. If it is still invalid, the review dialog presents an
+  explanation with **no executable steps**. It never silently removes a step,
+  expands the shortcut allowlist, or performs an unapproved action.
 - No background app integrations, file scraping, or application API access.
   An optional local MCP stdio server can run independently. Install via
   `py -m pip install -r requirements-mcp.txt`, then configure an MCP client

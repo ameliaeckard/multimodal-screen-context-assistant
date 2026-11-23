@@ -17,7 +17,7 @@ answer questions about the area near the pointer, show a side bubble and issue
 highlight, propose grouped GUI actions for your approval, and check outcomes.
 **No clicks or typing occur until the user approves the full action plan.**
 
-Offline **two-way conversation with Iris** is optional (`requirements-voice.txt`, local Vosk model, local pyttsx3 speech). Point at the screen, ask a question, hear a spoken response, then ask follow-ups without repeating her name for roughly 35 seconds. Microphone recognition pauses during speech; this is not full-duplex voice.
+Offline **two-way conversation with Iris** is optional (`requirements-voice.txt`, local Vosk model, local pyttsx3 speech). Point at the screen, ask a question, hear a spoken response, then ask follow-ups without repeating her name for roughly 35 seconds. Microphone recognition pauses during speech; this is not full-duplex voice. Say "Thank you, that's all" or "That's it" to end the follow-up window and return to Iris-only wake listening. Unsafe or unsupported model-proposed shortcuts trigger one safe retry, then a non-executable explanation if the proposal is still invalid.
 An optional approval-gated local MCP stdio adapter uses
 `requirements-mcp.txt` and `python -m src.mcp_server`.
 

@@ -580,8 +580,10 @@ class DesktopAgent:
         if not self.consent.get():
             self.status.set('Enable capture consent before activating the microphone.')
             return
-        self.voice = VoiceListener(lambda question: self.events.put(('voice_question', question)),
-                                   lambda status: self.events.put(('voice_status', status)))
+        self.voice = VoiceListener(
+            lambda question: self.events.put(('voice_question', question)),
+            lambda status: self.events.put(('voice_status', status)),
+            on_end=lambda: self.events.put(('voice_ended', None)))
         try:
             self.voice.start()
         except Exception as exc:
@@ -837,6 +839,12 @@ class DesktopAgent:
             elif kind == 'voice_question':
                 self.query_text.set(str(value))
                 self._ask_at_cursor(str(value), from_voice=True)
+            elif kind == 'voice_ended':
+                # A sign-off ends the conversational follow-up window, not
+                # the opt-in wake-word service. No model call is made.
+                self.query_text.set('')
+                self.voice_label.set('Listening for Iris...')
+                self.status.set('Conversation ended. Say "Iris" to start another one.')
             elif kind == 'voice_status':
                 self.status.set(str(value))
                 if self.voice and not self.voice.running:
