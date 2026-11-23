@@ -46,3 +46,13 @@ A vision model cannot guarantee detection or diagnosis of every error.
 Voice, overlays, real screen capture, and mouse automation also require
 manual validation on Windows. The blue agent cursor is a visual marker,
 not a second independent operating-system pointer.
+
+### Reviewed voice editing
+
+For a relevant spoken request, Iris explains the proposed change and
+prepares an action plan. Review every step in the desktop dialog, then
+**say "yes" to approve** or "no" to cancel. A spoken yes without the
+displayed review never executes mouse or keyboard changes. Plans can
+contain up to 128 reviewed steps (not the previous six-step limit);
+new work requires a new approved batch. Iris minimizes its main
+window during execution and exposes a floating STOP button.

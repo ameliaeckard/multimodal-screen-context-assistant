@@ -22,6 +22,10 @@ from src.voice import VoiceListener, SpeechOutput
 from src.visual_focus import focused_capture
 from src.computer_use import request_plan, describe_step, execute
 from src.skills import load_skill
+from src.interaction_flow import (
+    is_affirmative, is_negative, is_edit_offer_warranted, with_edit_offer,
+    offer_is_live,
+)
 
 DEFAULT_MODEL = os.getenv('SCREEN_CONTEXT_MODEL', 'gpt-4o')
 DEFAULT_SCREEN_FPS = 0.2  # One observation opportunity every five seconds.
@@ -240,6 +244,12 @@ class DesktopAgent:
         self.query_text = tk.StringVar()
         self.action_stop = threading.Event()
         self.plan_settings: tuple[str, str] | None = None
+        self.action_window: tk.Toplevel | None = None
+        self.review_dialog: tk.Toplevel | None = None
+        self.pending_plan: dict[str, Any] | None = None
+        self.reviewed_plan_since = 0.0
+        self.prepare_after_speech = False
+        self.pending_offer_at = 0.0
         self.closed = False
         self._build_ui()
         self.overlay = DesktopOverlay(self.root, self.propose_plan)
@@ -503,6 +513,8 @@ class DesktopAgent:
 
     def ask_at_cursor(self) -> None:
         question = self.query_text.get().strip() or "This doesn't look right. Can you investigate here?"
+        if self._handle_review_response(question):
+            return
         self._ask_at_cursor(question)
 
     def _ask_at_cursor(self, question: str, *, from_voice: bool = False) -> None:
@@ -518,6 +530,7 @@ class DesktopAgent:
             if self.voice and self.voice.running:
                 self.voice.resume(follow_up=False)
             return
+        self.pending_offer_at = 0.0
         self.memory.note_user_goal(question)
         if self.voice and self.voice.running:
             self.voice.suspend()
@@ -627,16 +640,21 @@ class DesktopAgent:
         if settings is None:
             return
         self.plan_settings = settings
+        self.pending_offer_at = 0.0
+        self.prepare_after_speech = False
+        if self.voice and self.voice.running:
+            self.voice.suspend()
+            self.voice_label.set('Preparing plan...')
         self.busy = True
         self._enable_buttons(False)
         self.overlay.dismiss()
-        self.status.set('Drafting a proposed plan. No actions will run before approval.')
+        self.status.set('Drafting a reviewable plan. No actions will run before approval.')
         self.root.withdraw()
         self.root.after(400, self._capture_plan)
 
     def _capture_plan(self) -> None:
         try:
-            screenshot = capture_png()
+            screenshot = capture_png(mask=self.overlay.voice_box)
         except Exception as exc:
             self.events.put(('error', 'Cannot inspect screen for plan: ' + str(exc)))
             screenshot = None
@@ -648,8 +666,12 @@ class DesktopAgent:
         with Image.open(BytesIO(screenshot)) as img:
             width, height = img.size
         key, model = self.plan_settings
-        issue = ((self.last_result or {}).get('user_question') or
-                 (self.last_result or {}).get('evidence', '') or 'Investigate this issue.')
+        graph = self.memory.graph()
+        goal = graph.get('explicit_goal', '')
+        request = (self.last_result or {}).get('user_question', '')
+        observation = (self.last_result or {}).get('fix', '') or (self.last_result or {}).get('evidence', '')
+        issue = ("User goal: " + goal + "\nLatest request: " + request
+                 + "\nSuggested correction: " + observation)[:900]
 
         def worker():
             try:
@@ -657,62 +679,190 @@ class DesktopAgent:
                 plan = request_plan(screenshot, OpenAI(api_key=key, timeout=60), model=model,
                                     issue=issue, context=self.memory.context(issue),
                                     width=width, height=height)
+                plan['capture_size'] = (width, height)
                 self.events.put(('plan_ready', plan))
             except Exception as exc:
                 self.events.put(('error', f'Planning failed: {type(exc).__name__}: {exc}'))
         threading.Thread(target=worker, daemon=True).start()
 
     def show_plan(self, plan: dict) -> None:
+        """Display exactly what will be executed. Only a reviewed yes/click executes."""
+        if self.review_dialog is not None:
+            self.cancel_review()
         dialog = tk.Toplevel(self.root)
-        dialog.title('Review and approve desktop changes')
-        dialog.geometry('610x450')
+        self.review_dialog = dialog
+        self.pending_plan = plan if plan.get('steps') else None
+        self.reviewed_plan_since = time.monotonic()
+        dialog.title('Iris - review proposed actions')
+        dialog.geometry('680x520')
+        dialog.minsize(520, 380)
         dialog.attributes('-topmost', True)
         dialog.transient(self.root)
         container = ttk.Frame(dialog, padding=18, style='App.TFrame')
         container.pack(fill='both', expand=True)
-        ttk.Label(container, text='No action has been taken yet.',
+        ttk.Label(container, text='Review what Iris will do before approving',
                   style='App.TLabel', font=('Segoe UI', 12, 'bold')).pack(anchor='w')
-        details = plan['summary'] + '\n\n' + ('Uncertainty: ' + plan['uncertainty'] if plan['uncertainty'] else '')
-        if plan['steps']:
-            details += '\n\nProposed changes (in order):\n' + '\n'.join(
+        details = plan.get('summary', '') + '\n\n'
+        if plan.get('uncertainty'):
+            details += 'Uncertainty: ' + plan['uncertainty'] + '\n\n'
+        if plan.get('steps'):
+            details += ('These ' + str(len(plan['steps'])) + ' steps will run in order '
+                        'only after approval:\n\n')
+            details += '\n'.join(
                 f"{index}. {describe_step(step)}" for index, step in enumerate(plan['steps'], 1))
         else:
-            details += '\n\nNo safe automated changes were proposed. Please review manually.'
-        text_area = scrolledtext.ScrolledText(container, wrap='word', height=14)
-        text_area.pack(fill='both', expand=True, pady=(12, 14))
-        text_area.insert('1.0', details)
-        text_area.configure(state='disabled')
-        ttk.Label(container, text='Approval covers only the listed steps. The real mouse pointer may move.',
-                  style='App.TLabel', wraplength=550).pack(anchor='w')
+            details += 'No executable steps were proposed. No changes can be approved.'
+        view = scrolledtext.ScrolledText(container, wrap='word', height=18)
+        view.pack(fill='both', expand=True, pady=(12, 14))
+        view.insert('1.0', details)
+        view.configure(state='disabled')
+        ttk.Label(container, text=('Iris uses the actual system pointer. Voice confirmation '
+                  'applies only to the exact steps displayed above; cancel or STOP actions '
+                  'at any time.'), style='App.TLabel', wraplength=620).pack(anchor='w')
+        revise_row = ttk.Frame(container, style='App.TFrame')
+        revise_row.pack(fill='x', pady=(6, 0))
+        revision = tk.StringVar()
+        ttk.Entry(revise_row, textvariable=revision, width=55).pack(side='left', fill='x', expand=True)
+        ttk.Button(revise_row, text='Revise plan', command=lambda: self.revise_review(revision.get()),
+                   style='App.TButton').pack(side='right', padx=(8, 0))
         controls = ttk.Frame(container, style='App.TFrame')
         controls.pack(fill='x', pady=(8, 0))
-        def approve():
-            dialog.destroy()
-            self.run_approved_plan(plan)
-        button = ttk.Button(controls, text='Approve entire plan', command=approve)
-        button.pack(side='left')
-        if not plan['steps']:
-            button.configure(state='disabled')
-        ttk.Button(controls, text='Cancel', command=dialog.destroy).pack(side='right')
+        btn = ttk.Button(controls, text='Approve displayed plan', command=self.approve_review)
+        btn.pack(side='left')
+        if not plan.get('steps'):
+            btn.configure(state='disabled')
+        ttk.Button(controls, text='Cancel', command=self.cancel_review).pack(side='right')
+        dialog.protocol('WM_DELETE_WINDOW', self.cancel_review)
+        self.status.set('Review the plan. Say yes to approve, or no to cancel.')
+        if self.voice and self.voice.running:
+            if plan.get('steps'):
+                speech = (f"I prepared {len(plan['steps'])} actions. Please review the list "
+                          "on screen. Would you like me to edit this? Say yes to approve, "
+                          "or no to cancel.")
+            else:
+                speech = "I couldn't produce a safe plan. No changes have been made."
+            if self.speak_enabled.get():
+                self.voice_label.set('Speaking...')
+                self.speaker.speak(speech, lambda: self.events.put(('speech_done', None)))
+            else:
+                self.voice.resume(follow_up=bool(plan.get('steps')))
+                self.voice_label.set('Waiting for plan approval...' if plan.get('steps')
+                                     else 'Listening for Iris...')
+
+    def _handle_review_response(self, utterance: str) -> bool:
+        """The only voice route to execute a plan is through a visible review."""
+        if not self.review_dialog or not self.review_dialog.winfo_exists():
+            return False
+        if self.pending_plan is None:
+            self.cancel_review()
+            return True
+        if is_affirmative(utterance):
+            self.approve_review()
+            return True
+        if is_negative(utterance):
+            self.cancel_review()
+            return True
+        if re.search(r"(?i)\b(?:actually|also|instead|change|remove|add|revise|modify)\b", utterance):
+            self.revise_review(utterance)
+            return True
+        self.status.set('Please review the displayed plan. Say yes or no, or use the buttons.')
+        if self.voice and self.voice.running:
+            self.voice.resume(follow_up=True)
+        return True
+
+    def revise_review(self, instruction: str) -> None:
+        """Discard the old approval candidate, and prepare a completely new plan."""
+        update = instruction.strip()
+        if not update:
+            self.status.set('Describe how to adjust the proposed plan.')
+            return
+        previous = (self.last_result or {}).get('user_question', '')
+        self.cancel_review()
+        self.last_result = dict(self.last_result or {},
+                                user_question=(previous + '\nRevised instructions: ' + update)[:900])
+        self.memory.note_user_goal(self.last_result['user_question'])
+        self.propose_plan()
+
+    def approve_review(self) -> None:
+        plan = self.pending_plan
+        if plan is None or self.review_dialog is None:
+            return
+        # Expired UI actions may target a different window; never run them.
+        if time.monotonic() - self.reviewed_plan_since > 120:
+            self.cancel_review()
+            self.status.set('The plan expired. Reinspect the screen before making changes.')
+            return
+        self.pending_plan = None
+        window = self.review_dialog
+        self.review_dialog = None
+        window.destroy()
+        self.speaker.stop()
+        if self.voice and self.voice.running:
+            self.voice.suspend()
+            self.voice_label.set('Executing approved plan...')
+        self.run_approved_plan(plan)
+
+    def cancel_review(self) -> None:
+        self.pending_plan = None
+        window = self.review_dialog
+        self.review_dialog = None
+        if window and window.winfo_exists():
+            window.destroy()
+        self.speaker.stop()
+        self.status.set('Plan cancelled. No desktop changes made.')
+        if self.voice and self.voice.running:
+            self.voice.resume(follow_up=True)
+            self.voice_label.set('Listening for follow-up...')
 
     def run_approved_plan(self, plan: dict) -> None:
         """Only entered from the plan dialog's Approve button."""
         if self.busy or not self.consent.get() or not self.plan_settings:
             self.status.set('Cannot execute without active consent and idle agent.')
             return
+        if time.monotonic() - self.reviewed_plan_since > 120:
+            self.status.set('The plan expired; please generate a new review.')
+            return
         self.action_stop.clear()
         self.busy = True
         self._enable_buttons(False)
-        self.status.set('Executing approved steps. STOP actions or move mouse to upper-left to abort.')
+        self.status.set('Executing the reviewed actions only. STOP actions to abort.')
+        # The main application must not cover the target application while
+        # PyAutoGUI is clicking at screenshot-based coordinates.
+        self.root.withdraw()
+        self._show_action_stop()
         steps = list(plan['steps'])
         def worker():
             try:
                 count = execute(steps, stop=self.action_stop,
+                                source_size=tuple(plan['capture_size']) if plan.get('capture_size') else None,
                                 on_step=lambda point: self.events.put(('agent_cursor', point)))
                 self.events.put(('action_done', (count, len(steps))))
             except Exception as exc:
                 self.events.put(('error', f'Action stopped: {type(exc).__name__}: {exc}'))
         threading.Thread(target=worker, daemon=True).start()
+
+    def _show_action_stop(self) -> None:
+        """Small persistent cancel control while the main window is hidden."""
+        self._hide_action_stop()
+        panel = tk.Toplevel(self.root)
+        self.action_window = panel
+        panel.overrideredirect(True)
+        panel.attributes('-topmost', True)
+        panel.configure(bg='#eaf3ff', highlightthickness=1,
+                        highlightbackground='#81a8db')
+        row = tk.Frame(panel, bg='#eaf3ff', padx=10, pady=8)
+        row.pack()
+        tk.Label(row, text='Iris is applying approved changes', bg='#eaf3ff',
+                 font=('Segoe UI', 10)).pack(side='left', padx=(0, 10))
+        tk.Button(row, text='STOP', command=self.stop_actions,
+                  bg='#dce7fb', relief='flat').pack(side='right')
+        panel.geometry(f"+{max(0, self.root.winfo_screenwidth()-400)}+20")
+        panel.lift()
+
+    def _hide_action_stop(self) -> None:
+        if self.action_window:
+            self.action_window.destroy()
+            self.action_window = None
 
     def stop_actions(self) -> None:
         self.action_stop.set()
@@ -739,6 +889,7 @@ class DesktopAgent:
                                    question='Check the visible result of the approved changes. '
                                             'Do not assume success without evidence.')
                 result['user_question'] = 'Post-action verification'
+                result['voice_turn'] = bool(self.voice and self.voice.running)
                 self.events.put(('result', result))
             except Exception as exc:
                 self.events.put(('error', f'Verification failed: {type(exc).__name__}: {exc}'))
@@ -752,20 +903,36 @@ class DesktopAgent:
     def _show_result(self, data: dict[str, Any]) -> None:
         self.memory.record(data)
         self.last_result = data
+        offering = is_edit_offer_warranted(data, explicit_goal=self.memory.graph().get('explicit_goal', ''))
+        answer = (data.get('reply') or data.get('explanation')
+                  or data.get('fix') or 'I cannot confirm what is wrong from this view.')
+        if offering and data.get('voice_turn') and self.voice and self.voice.running:
+            # Prepare the plan after speaking, then ask for a single yes
+            # when the complete plan is on-screen for review.
+            self.prepare_after_speech = True
+            answer += " I can prepare the changes for your review."
+        elif offering:
+            self.pending_offer_at = time.monotonic()
+            answer = with_edit_offer(answer)
+        else:
+            self.pending_offer_at = 0.0
         if data.get('voice_turn') and self.voice and self.voice.running:
-            speech = data.get('reply') or data.get('explanation') or data.get('fix') or 'I cannot confirm what is wrong from this view.'
+            speech = answer
             if self.speak_enabled.get():
                 self.voice_label.set('Speaking...')
                 self.speaker.speak(speech, lambda: self.events.put(('speech_done', None)))
             else:
-                self.voice.resume(follow_up=True)
-                self.voice_label.set('Listening for follow-up...')
+                if self.prepare_after_speech:
+                    self.root.after(0, self.propose_plan)
+                else:
+                    self.voice.resume(follow_up=True)
+                    self.voice_label.set('Listening for follow-up...')
         elif self.voice and self.voice.running and data.get('user_question'):
             self.voice.resume(follow_up=True)
             self.voice_label.set('Listening for follow-up...')
         if data.get('user_question'):
             self.overlay.notify('Here is what I found',
-                                data.get('reply') or data.get('explanation') or data.get('evidence') or 'No issue confirmed.',
+                                answer,
                                 data.get('region'), force=True)
         elif data.get('status') in ('issue', 'possible') and data.get('evidence'):
             self.overlay.notify("Hey, this doesn't look right.",
@@ -777,8 +944,8 @@ class DesktopAgent:
         lines = []
         if data.get('task'):
             lines.append('Current task (inferred): ' + data['task'])
-        if data.get('reply'):
-            lines.append('Answer:\n' + data['reply'])
+        if data.get('reply') or data.get('user_question'):
+            lines.append('Answer:\n' + answer)
         if data['evidence']:
             lines.append('Evidence:\n' + data['evidence'])
         if data['explanation']:
@@ -824,6 +991,9 @@ class DesktopAgent:
                     self._enable_buttons(True)
             elif kind == 'error':
                 self.overlay.hide_cursor()
+                self._hide_action_stop()
+                if self.root.state() == 'withdrawn':
+                    self.root.deiconify()
                 self.status.set(str(value))
                 if self.voice and self.voice.running:
                     self.voice.resume(follow_up=True)
@@ -837,11 +1007,27 @@ class DesktopAgent:
             elif kind == 'status' and self.watching:
                 self.status.set(str(value))
             elif kind == 'voice_question':
-                self.query_text.set(str(value))
-                self._ask_at_cursor(str(value), from_voice=True)
+                utterance = str(value)
+                if self._handle_review_response(utterance):
+                    pass
+                elif offer_is_live(self.pending_offer_at) and is_affirmative(utterance):
+                    self.pending_offer_at = 0.0
+                    self.propose_plan()
+                elif offer_is_live(self.pending_offer_at) and is_negative(utterance):
+                    self.pending_offer_at = 0.0
+                    self.status.set('Okay, I will not edit anything.')
+                    if self.voice and self.voice.running:
+                        self.voice.resume(follow_up=True)
+                else:
+                    self.pending_offer_at = 0.0
+                    self.query_text.set(utterance)
+                    self._ask_at_cursor(utterance, from_voice=True)
             elif kind == 'voice_ended':
-                # A sign-off ends the conversational follow-up window, not
-                # the opt-in wake-word service. No model call is made.
+                # A sign-off cannot count as approval of a pending action plan.
+                if self.review_dialog is not None:
+                    self.cancel_review()
+                self.prepare_after_speech = False
+                self.pending_offer_at = 0.0
                 self.query_text.set('')
                 self.voice_label.set('Listening for Iris...')
                 self.status.set('Conversation ended. Say "Iris" to start another one.')
@@ -853,9 +1039,17 @@ class DesktopAgent:
             elif kind == 'speech_status':
                 self.status.set(str(value))
             elif kind == 'speech_done':
-                if self.voice and self.voice.running:
+                if self.busy:
+                    # Never start microphone recognition during GUI automation
+                    # or while a screen/plan request is in progress.
+                    pass
+                elif self.prepare_after_speech:
+                    self.prepare_after_speech = False
+                    self.root.after(0, self.propose_plan)
+                elif self.voice and self.voice.running:
                     self.voice.resume(follow_up=True)
-                    self.voice_label.set('Listening for follow-up...')
+                    self.voice_label.set('Waiting for plan approval...' if self.pending_plan
+                                         else 'Listening for follow-up...')
                 else:
                     self.voice_label.set('Voice off')
             elif kind == 'plan_ready':
@@ -866,15 +1060,22 @@ class DesktopAgent:
                 self.overlay.show_cursor(*value)
             elif kind == 'action_done':
                 self.overlay.hide_cursor()
-                self.status.set(f'Completed {value[0]} of {value[1]} approved steps. Checking the result...')
+                self._hide_action_stop()
+                if self.action_stop.is_set():
+                    self.status.set(f'Stopped after {value[0]} of {value[1]} actions. Checking visible state...')
+                else:
+                    self.status.set(f'Completed {value[0]} of {value[1]} approved steps. Checking the result...')
                 self.root.withdraw()
                 self.root.after(400, self._verify_actions)
         self.root.after(200, self._poll)
 
     def close(self) -> None:
         self.closed = True
+        if self.review_dialog is not None:
+            self.cancel_review()
         self.watch_stop.set()
         self.action_stop.set()
+        self._hide_action_stop()
         if self.voice:
             self.voice.stop()
         self.speaker.stop()
@@ -885,7 +1086,11 @@ class DesktopAgent:
 def main() -> None:
     root = tk.Tk()
     DesktopAgent(root)
-    root.mainloop()
+    try:
+        root.mainloop()
+    except KeyboardInterrupt:
+        # Ctrl+C in the terminal is a normal request to stop the GUI.
+        pass
 
 
 if __name__ == '__main__':

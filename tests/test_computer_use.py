@@ -81,3 +81,35 @@ def test_plan_returns_non_executable_fallback_after_repeated_bad_actions():
     assert client.calls == 2
     assert result["steps"] == []
     assert "rejected" in result["uncertainty"].lower()
+
+def test_multi_action_plan_no_longer_six_step_limited():
+    from src.computer_use import MAX_REVIEWED_STEPS
+    steps = [{"kind": "scroll", "amount": 1} for _ in range(30)]
+    plan = validate_plan({"summary": "Move through document", "steps": steps}, 1600, 900)
+    assert len(plan["steps"]) == 30
+    with pytest.raises(ValueError, match="at most"):
+        validate_plan({"steps": steps * 5}, 1600, 900)
+    assert MAX_REVIEWED_STEPS >= 30
+
+
+def test_execution_converts_screenshot_pixels_to_logical_mouse_coordinates(monkeypatch):
+    import threading
+    import sys
+    from types import SimpleNamespace
+    from src.computer_use import execute
+    captured = []
+    fake = SimpleNamespace(
+        size=lambda: (1000, 500),
+        moveTo=lambda x, y, duration: captured.append(("move", x, y)),
+        click=lambda: captured.append(("click",)),
+        write=lambda text, interval: captured.append(("type", text)),
+        hotkey=lambda *args: captured.append(("key", args)),
+        scroll=lambda amount: captured.append(("scroll", amount)),
+        FAILSAFE=False, PAUSE=0,
+    )
+    monkeypatch.setitem(sys.modules, "pyautogui", fake)
+    result = execute([{"kind": "click", "x": 1000, "y": 500}],
+                     stop=threading.Event(), source_size=(2000, 1000))
+    assert result == 1
+    assert captured == [("move", 500, 250), ("click",)]
+    assert fake.FAILSAFE is True

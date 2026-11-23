@@ -128,3 +128,31 @@ Manual Windows smoke test: screenshot permission, watch for an error, side
 notification and click-through highlight, cursor question, memory clearing,
 offline voice opt-in, approve a harmless task (e.g. click a blank editor field),
 blue marker display, STOP and post-action verification.
+
+## Voice-to-action workflow (reviewed edits)
+
+The assistant first answers a spoken user request, then drafts a desktop action
+plan for an actionable change. The plan appears in a review window; nothing
+executes yet. Iris asks: **"Would you like me to edit this?"** Say **"yes"**
+after inspecting the displayed steps to apply exactly that plan. **"No"**
+cancels without any actions. You can also click **Approve displayed plan** or
+**Cancel**, or submit a revision using **Revise plan** (and then review the
+new plan from scratch). A vague "yes" outside a visible review cannot cause
+desktop modifications. Spoken phrases like "also change..." while reviewing
+request a new plan rather than secretly adding steps to an approved plan.
+
+The prior six-step restriction has been replaced by a larger reviewed
+action-plan capacity (up to 128 explicit steps as a runaway guard).
+This is **not** unlimited autonomous execution: any additional work requires
+another reviewed batch. The executor revalidates planned actions, adjusts
+screenshot pixel coordinates to the OS mouse coordinate space on scaled
+Windows displays, and hides the main assistant window while acting to avoid
+covering the target. A small floating STOP control appears during actions;
+PyAutoGUI's top-left mouse failsafe remains active. The application
+rechecks the screen after finishing or cancelling.
+
+`KeyboardInterrupt` during `py desktop.py` generally means the app was
+interrupted with Ctrl+C, not necessarily that the desktop assistant crashed.
+Close the app normally to end a session. CI exercises logic only; the
+floating stop control, voice approval and cursor accuracy need a real
+Windows test.
