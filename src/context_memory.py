@@ -38,7 +38,19 @@ class SessionMemory:
         self.max_events = max(1, int(max_events))
         self._events: list[MemoryEvent] = []
         self._task = ""
+        self._explicit_goal = ""
         self._lock = threading.RLock()
+
+    def note_user_goal(self, utterance: str) -> None:
+        """Give explicit change requests priority over old observed errors.
+
+        Questions like 'what is this?' are not misclassified as task changes.
+        """
+        sentence = _short(utterance, 160)
+        if not re.search(r"(?i)\b(want|need|trying|change|turn|convert|make|instead|rather than|help me)\b", sentence):
+            return
+        with self._lock:
+            self._explicit_goal = sentence
 
     def record(self, report: dict, *, now: float | None = None) -> None:
         moment = time.time() if now is None else now
@@ -81,8 +93,12 @@ class SessionMemory:
     def context(self, question: str = "") -> str:
         with self._lock:
             task = self._task
+            explicit_goal = self._explicit_goal
         entries = self.recall(question)
-        lines = ["Likely user task (inferred, may be stale): " + (task or "unknown")]
+        lines = []
+        if explicit_goal:
+            lines.append("Explicit user goal (prioritize this over older errors): " + explicit_goal)
+        lines.append("Likely user task (inferred, may be stale): " + (task or "unknown"))
         for event in entries:
             lines.append(f"- [{event.status}] {event.application or 'unknown app'}: {event.evidence or event.task or 'screen state observed'}")
         return "\n".join(lines)[:1800]
@@ -91,10 +107,12 @@ class SessionMemory:
         with self._lock:
             events = list(self._events)
             task = self._task
-        return {"task": task, "events": [{"task": e.task, "application": e.application,
+            explicit_goal = self._explicit_goal
+        return {"task": task, "explicit_goal": explicit_goal, "events": [{"task": e.task, "application": e.application,
                   "status": e.status, "evidence": e.evidence, "time": e.when} for e in events]}
 
     def clear(self) -> None:
         with self._lock:
             self._events.clear()
             self._task = ""
+            self._explicit_goal = ""

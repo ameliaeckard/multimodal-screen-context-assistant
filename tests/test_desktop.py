@@ -232,3 +232,16 @@ def test_invalid_video_sampling_limits_fail_before_extraction(tmp_path, monkeypa
         analyze_video(video, FakeClient(), fps=3)
     with pytest.raises(ValueError, match='Video frame count'):
         analyze_video(video, FakeClient(), max_frames=25)
+
+
+def test_user_request_takes_priority_over_stale_errors():
+    client = FakeClient(sample_result(reply="Change a + b to a * b.", task="Multiply inputs"))
+    response = ask_model([('full screen', image_bytes(), 'image/png')], client,
+                         question="Turn this program into multiplication",
+                         context="An old syntax error was seen", pointer=(20, 30))
+    assert response['reply'] == "Change a + b to a * b."
+    user_prompt = client.calls[0]['messages'][1]['content'][0]['text']
+    system_prompt = client.calls[0]['messages'][0]['content']
+    assert "LATEST EXPLICIT REQUEST" in system_prompt
+    assert "Turn this program into multiplication" in user_prompt
+    assert "old terminal error" in system_prompt

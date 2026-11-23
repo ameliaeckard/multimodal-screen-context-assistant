@@ -17,7 +17,7 @@ answer questions about the area near the pointer, show a side bubble and issue
 highlight, propose grouped GUI actions for your approval, and check outcomes.
 **No clicks or typing occur until the user approves the full action plan.**
 
-Offline voice is optional (`requirements-voice.txt`, local Vosk model).
+Offline **two-way conversation with Iris** is optional (`requirements-voice.txt`, local Vosk model, local pyttsx3 speech). Point at the screen, ask a question, hear a spoken response, then ask follow-ups without repeating her name for roughly 35 seconds. Microphone recognition pauses during speech; this is not full-duplex voice.
 An optional approval-gated local MCP stdio adapter uses
 `requirements-mcp.txt` and `python -m src.mcp_server`.
 

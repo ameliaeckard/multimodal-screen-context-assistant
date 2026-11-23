@@ -43,9 +43,37 @@ class DesktopOverlay:
                   relief="flat", bg="#d9e9ff").pack(side="left")
         tk.Button(buttons, text="Dismiss", command=self.dismiss,
                   relief="flat", bg="#f7f9fc").pack(side="right")
+        # Compact voice-session status; no controls over the user's application.
+        self.voice_pill = tk.Toplevel(parent)
+        self.voice_pill.withdraw()
+        self.voice_pill.overrideredirect(True)
+        self.voice_pill.attributes("-topmost", True)
+        self.voice_pill.configure(bg="#eaf3ff", highlightbackground="#a0c4ed", highlightthickness=1)
+        self.voice_text = tk.Label(self.voice_pill, text="Iris · Listening", bg="#eaf3ff",
+                                   fg="#16538c", font=("Segoe UI", 10, "bold"),
+                                   padx=16, pady=10)
+        self.voice_text.pack()
         self.highlight = None
         self.cursor = None
         self.previous = ("", 0.0)
+
+    @property
+    def voice_box(self):
+        if self.voice_pill.state() == "withdrawn":
+            return None
+        return (self.voice_pill.winfo_rootx(), self.voice_pill.winfo_rooty(),
+                self.voice_pill.winfo_rootx()+self.voice_pill.winfo_width(),
+                self.voice_pill.winfo_rooty()+self.voice_pill.winfo_height())
+
+    def set_voice_status(self, status):
+        if status == "Voice off":
+            self.voice_pill.withdraw()
+            return
+        self.voice_text.configure(text="Iris · " + status[:70])
+        sw, sh = self.parent.winfo_screenwidth(), self.parent.winfo_screenheight()
+        self.voice_pill.geometry(f"+{max(0, sw-230)}+{max(0, sh-100)}")
+        self.voice_pill.deiconify()
+        self.voice_pill.lift()
 
     @property
     def bubble_box(self):
@@ -135,4 +163,5 @@ class DesktopOverlay:
     def close(self):
         self.hide_cursor()
         self.hide_highlight()
+        self.voice_pill.destroy()
         self.bubble.destroy()

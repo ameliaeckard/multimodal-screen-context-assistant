@@ -53,13 +53,27 @@ $env:SCREEN_CONTEXT_VOSK_MODEL="C:\\path\\to\\vosk-model-small-en-us-0.15"
 py desktop.py
 ```
 
-Click **Voice: off** to opt in to microphone listening. Say
-**"Hey Chat, what's wrong here?"** while pointing at the area.
-You can also say "Hey Chat" and then a follow-up utterance. Click **Voice: on**
-to disable the microphone. Speech recognition is local through Vosk;
-screenshots sent for model analysis are remote under your separate opt-in.
-This is a baseline utterance-based wake phrase detector, not a dedicated
-always-on wake-word model. Test activation in your actual environment.
+Click **Voice: off** to enable Iris. Point at something on the screen and
+say **"Iris, turn this program into multiplication instead of addition."**
+The current request takes priority over older errors. Iris sends the full
+screen plus a cursor-centered close-up, then answers in the side bubble and
+speaks the reply aloud using local system speech synthesis (`pyttsx3`).
+
+After Iris finishes talking, there is a **35-second follow-up window**:
+you can say **"And rename the function"** without repeating her name.
+Outside that window, say **"Iris"** first. You can optionally set
+`SCREEN_CONTEXT_WAKE_WORD` to a different phrase.
+
+Voice status is shown in the main application and a small screen-side pill.
+Uncheck **Speak Iris replies aloud** to make the assistant text-only, or use
+**Stop speaking**. Clicking **Voice: on** turns the mic off.
+
+Voice is **turn-based, not simultaneous full-duplex audio**: the app stops
+recognizing microphone input while reasoning or speaking to prevent echo.
+Local Vosk transcribes speech, and local `pyttsx3` produces voice.
+Screen images are still sent to the vision model under your separate capture
+consent. Vosk phrase matching is not a dedicated wake-word detector; validate
+real-world activation accuracy.
 
 ### Scope, safety, and limitations
 
@@ -77,16 +91,18 @@ always-on wake-word model. Test activation in your actual environment.
 - The Windows overlay uses click-through transparent top-level windows.
   On non-Windows systems, the bubble works but highlights and the blue
   ghost cursor are intentionally disabled to avoid blocking mouse input.
-- Screen region coordinates are model-estimated; multi-monitor layouts and
-  Windows display scaling may require calibration. Current capture is for
-  the primary display.
+- For cursor/voice questions, the focus box is now calculated from pointer
+  coordinates and the actual screenshot size, including a DPI scale adjustment.
+  A pointer on a secondary monitor currently falls back to a full-primary-screen
+  screenshot; multi-monitor targeting remains unsupported. Proactive watch
+  highlights still rely on model-estimated regions.
 - Model inference is not proof of correctness. Memory retains short derived
   event summaries, not raw screenshots or full transcribed screen text.
   It stays in memory and is discarded when the program exits.
 - Do not activate screen monitoring or voice in the presence of other
   people's private information without consent. Disable capture and voice
   before working with passwords or sensitive data.
-- The assistant cannot recover a step that already made an irreversible
+- Voice synthesis and conversational turn-taking require manual Windows tests; CI does not play audio.\n- The assistant cannot recover a step that already made an irreversible
   change, and STOP takes effect between actions, not in the middle of typing.
 
 ## Tests

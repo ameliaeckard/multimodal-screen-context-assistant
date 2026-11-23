@@ -33,3 +33,21 @@ def test_parse_general_context_fields():
     assert report["region"] == [100, 200, 500, 700]
     assert report["task"] == "Edit budget"
     assert parse_response('{"region":[0,0,9999,100]}')["region"] is None
+
+
+def test_explicit_goal_prioritized_and_cleared():
+    memory = SessionMemory()
+    memory.record({"status": "issue", "task": "Debug syntax", "evidence": "Old syntax error"})
+    memory.note_user_goal("I want to change this to multiplication rather than addition")
+    context = memory.context("What should we change?")
+    assert context.splitlines()[0].startswith("Explicit user goal")
+    assert "multiplication" in memory.graph()["explicit_goal"]
+    memory.clear()
+    assert memory.graph()["explicit_goal"] == ""
+
+
+def test_question_does_not_replace_user_goal():
+    memory = SessionMemory()
+    memory.note_user_goal("Help me change the chart")
+    memory.note_user_goal("What is this?")
+    assert memory.graph()["explicit_goal"] == "Help me change the chart"
