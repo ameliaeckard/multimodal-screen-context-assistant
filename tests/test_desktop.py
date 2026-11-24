@@ -203,6 +203,43 @@ def test_capture_rate_interval():
         capture_interval_seconds(2)
 
 
+def test_watch_interval_label_is_rounded():
+    assert desktop.format_watch_interval(5) == '5s'
+    assert desktop.format_watch_interval(1 / 0.3) == '3.3s'
+    assert desktop.format_watch_interval(2.5) == '2.5s'
+    assert desktop.format_watch_interval(1) == '1s'
+
+
+def test_mask_is_scaled_to_screenshot_pixels():
+    scaled = desktop.scale_mask(((10, 20, 110, 220),), (1000, 500), (2000, 1000))
+    assert scaled == ((20, 40, 220, 440),)
+    assert desktop.scale_mask(((1, 2, 3, 4),), (100, 50), (100, 50)) == ((1, 2, 3, 4),)
+
+
+def test_popup_is_masked_as_soon_as_it_appears():
+    import tkinter as tk
+    root = tk.Tk()
+    root.withdraw()
+    app = desktop.DesktopAgent(root)
+    try:
+        app.events.put(('result', {
+            'status': 'issue', 'screen_text': 'err', 'code': '',
+            'evidence': 'ModuleNotFoundError', 'explanation': 'missing module',
+            'reply': '', 'fix': '', 'uncertainty': '', 'observations': [],
+            'region': [100, 100, 400, 300],
+        }))
+        app._poll()
+        boxes = app.mask_box or ()
+        bubble = app.overlay.bubble_box
+        assert bubble is not None
+        assert bubble in boxes
+        highlight = app.overlay.highlight_box
+        if highlight is not None:
+            assert highlight in boxes
+    finally:
+        app.close()
+
+
 def test_video_fps_and_limit_are_forwarded(tmp_path, monkeypatch):
     video = tmp_path / 'demo.mp4'
     video.write_bytes(b'fake video')

@@ -57,13 +57,34 @@ class DesktopOverlay:
         self.cursor = None
         self.previous = ("", 0.0)
 
+    def _window_box(self, window):
+        """Screen rectangle of a visible overlay window, or None."""
+        if window is None:
+            return None
+        try:
+            if not window.winfo_viewable():
+                return None
+            window.update_idletasks()
+            width, height = window.winfo_width(), window.winfo_height()
+            if width < 2 or height < 2:
+                return None
+            x, y = window.winfo_rootx(), window.winfo_rooty()
+        except tk.TclError:
+            return None
+        return (x, y, x + width, y + height)
+
+    def cover_boxes(self):
+        """Every overlay this app is drawing, so a later capture can hide them."""
+        boxes = []
+        for window in (self.bubble, self.voice_pill, self.highlight, self.cursor):
+            box = self._window_box(window)
+            if box:
+                boxes.append(box)
+        return tuple(boxes)
+
     @property
     def voice_box(self):
-        if self.voice_pill.state() == "withdrawn":
-            return None
-        return (self.voice_pill.winfo_rootx(), self.voice_pill.winfo_rooty(),
-                self.voice_pill.winfo_rootx()+self.voice_pill.winfo_width(),
-                self.voice_pill.winfo_rooty()+self.voice_pill.winfo_height())
+        return self._window_box(self.voice_pill)
 
     def set_voice_status(self, status):
         if status == "Voice off":
@@ -77,11 +98,11 @@ class DesktopOverlay:
 
     @property
     def bubble_box(self):
-        if self.bubble.state() == "withdrawn":
-            return None
-        return (self.bubble.winfo_rootx(), self.bubble.winfo_rooty(),
-                self.bubble.winfo_rootx()+self.bubble.winfo_width(),
-                self.bubble.winfo_rooty()+self.bubble.winfo_height())
+        return self._window_box(self.bubble)
+
+    @property
+    def highlight_box(self):
+        return self._window_box(self.highlight)
 
     def notify(self, heading, detail, region=None, *, force=False):
         signature = (heading, detail[:120])
@@ -94,6 +115,7 @@ class DesktopOverlay:
         self.bubble.geometry(f"345x180+{max(0,sw-365)}+{max(0,sh//3)}")
         self.bubble.deiconify()
         self.bubble.lift()
+        self.bubble.update_idletasks()
         self.show_highlight(region)
 
     def _transparent_window(self, x, y, w, h):
@@ -132,6 +154,7 @@ class DesktopOverlay:
             canvas.pack()
             canvas.create_rectangle(2,2,w-3,h-3,outline="#df9b47",width=3)
             window.deiconify()
+            window.update_idletasks()
             self.highlight = window
 
     def show_cursor(self, x, y):
@@ -144,6 +167,7 @@ class DesktopOverlay:
             canvas.create_polygon(3,2,3,32,11,23,17,37,23,34,16,20,29,20,
                                   fill=BLUE,outline="#063b83",width=2)
             window.deiconify()
+            window.update_idletasks()
             self.cursor = window
 
     def hide_cursor(self):
