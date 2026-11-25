@@ -21,6 +21,7 @@ from src.desktop_overlay import DesktopOverlay
 from src.voice import VoiceListener, SpeechOutput
 from src.visual_focus import focused_capture
 from src.computer_use import request_plan, describe_step, execute
+from src.window_actions import snapshot_target
 from src.skills import load_skill
 from src.interaction_flow import (
     is_affirmative, is_negative, is_edit_offer_warranted, with_edit_offer,
@@ -680,7 +681,11 @@ class DesktopAgent:
 
     def _capture_plan(self) -> None:
         try:
-            screenshot = capture_png(mask=self.overlay.voice_box, logical_size=self.logical_screen)
+            target = snapshot_target()
+            logical_size = (self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+            screenshot = capture_png(mask=self.overlay.voice_box, logical_size=logical_size)
+            if snapshot_target() != target:
+                raise RuntimeError('The target window changed during capture; inspect again.')
         except Exception as exc:
             self.events.put(('error', 'Cannot inspect screen for plan: ' + str(exc)))
             screenshot = None
@@ -706,6 +711,8 @@ class DesktopAgent:
                                     issue=issue, context=self.memory.context(issue),
                                     width=width, height=height)
                 plan['capture_size'] = (width, height)
+                plan['logical_size'] = logical_size
+                plan['target'] = target
                 self.events.put(('plan_ready', plan))
             except Exception as exc:
                 self.events.put(('error', f'Planning failed: {type(exc).__name__}: {exc}'))
@@ -729,6 +736,8 @@ class DesktopAgent:
         ttk.Label(container, text='Review what Iris will do before approving',
                   style='App.TLabel', font=('Segoe UI', 12, 'bold')).pack(anchor='w')
         details = plan.get('summary', '') + '\n\n'
+        if plan.get('target'):
+            details += 'Target window: ' + plan['target']['title'] + '\n\n'
         if plan.get('uncertainty'):
             details += 'Uncertainty: ' + plan['uncertainty'] + '\n\n'
         if plan.get('steps'):
@@ -742,7 +751,7 @@ class DesktopAgent:
         view.pack(fill='both', expand=True, pady=(12, 14))
         view.insert('1.0', details)
         view.configure(state='disabled')
-        ttk.Label(container, text=('Iris uses the actual system pointer. Voice confirmation '
+        ttk.Label(container, text=('Iris uses a separate blue marker and direct accessible controls. Unsupported actions stop. Voice confirmation '
                   'applies only to the exact steps displayed above; cancel or STOP actions '
                   'at any time.'), style='App.TLabel', wraplength=620).pack(anchor='w')
         revise_row = ttk.Frame(container, style='App.TFrame')
@@ -853,8 +862,7 @@ class DesktopAgent:
         self.busy = True
         self._enable_buttons(False)
         self.status.set('Executing the reviewed actions only. STOP actions to abort.')
-        # The main application must not cover the target application while
-        # PyAutoGUI is clicking at screenshot-based coordinates.
+        # Hide only Iris's own UI; never move, resize or activate the target window.
         self.root.withdraw()
         self._show_action_stop()
         steps = list(plan['steps'])
@@ -862,6 +870,8 @@ class DesktopAgent:
             try:
                 count = execute(steps, stop=self.action_stop,
                                 source_size=tuple(plan['capture_size']) if plan.get('capture_size') else None,
+                                logical_size=tuple(plan['logical_size']) if plan.get('logical_size') else None,
+                                target=plan.get('target'),
                                 on_step=lambda point: self.events.put(('agent_cursor', point)))
                 self.events.put(('action_done', (count, len(steps))))
             except Exception as exc:

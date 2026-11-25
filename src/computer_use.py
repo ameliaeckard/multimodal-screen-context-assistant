@@ -1,7 +1,7 @@
 """Approved, bounded GUI interaction plans. No app-specific integrations.
 
 This module never executes a plan without the desktop UI calling execute() after
-explicit user approval. pyautogui uses the one real system cursor.
+explicit user approval. Actions use target-window accessibility controls, not global input.
 """
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ import json
 import threading
 import time
 from .skills import load_skill
+from .window_actions import open_backend
 from dataclasses import dataclass
 from io import BytesIO
 
@@ -51,14 +52,18 @@ Each step must be one of:
 {kind:"key", key:string}
 {kind:"scroll", amount:integer}
 {kind:"wait", seconds:number}
-Use screen pixel coordinates and only actions explicitly useful to the user's request.
+Use screenshot pixel coordinates and only actions explicitly useful to the user's request.
+Iris uses Windows accessibility controls without moving the physical mouse. Only click a
+supported accessible control in the current application page, wait, or replace the entire
+value of an editable field using the exact sequence click, ctrl+a, type. Preserve all
+unaffected content; do not replace a field unless its complete new value is known.
+Do not use scroll, other key shortcuts, terminal commands, window switching, menus,
+opening new windows, navigation away, layout changes, or global input. If a correction
+requires an unsupported editor or action, return steps:[].
 No command shells, deleting files, sending messages, purchases, passwords, security
 changes, account changes, or irreversible actions. Prefer concise, complete plans.
 You may include as many steps as the task reasonably needs, up to 128 per reviewed plan.
-Key action MUST use ONLY these shortcuts: enter, esc, tab, backspace, delete,
-up, down, left, right, home, end, ctrl+home, ctrl+end, ctrl+f, ctrl+a,
-ctrl+z, ctrl+s, ctrl+c, ctrl+v, shift+tab, shift+left, shift+right.
-Do not propose ctrl+shift+other, alt+other, or arbitrary hotkeys.
+The only executable key action in independent-cursor mode is ctrl+a, after a field click.
 If the issue is not understood or actionable safely, return steps:[]. Never claim
 to have made changes. Approval will be requested from the user separately."""
 
@@ -159,49 +164,48 @@ def describe_step(step: dict) -> str:
 
 
 def execute(steps: list[dict], *, stop: threading.Event, on_step=None,
-            source_size: tuple[int, int] | None = None) -> int:
-    """Run the exact approved steps with DPI mapping, STOP, and mouse failsafe."""
-    import pyautogui
-    pyautogui.FAILSAFE = True
-    pyautogui.PAUSE = 0.12
-    screen_width, screen_height = map(int, pyautogui.size())
-    # Plans are produced from Pillow screenshot pixels; PyAutoGUI may be using
-    # Windows logical display coordinates. Convert each approved click only.
-    source_width, source_height = source_size or (screen_width, screen_height)
-    if source_width <= 0 or source_height <= 0:
-        raise ValueError("Invalid captured-screen dimensions.")
-    observed = validate_plan({"steps": steps}, source_width, source_height)["steps"]
-    mapped_steps = []
-    for step in observed:
-        if step["kind"] == "click":
-            mapped_steps.append({
-                "kind": "click",
-                "x": min(screen_width-1, int(step["x"] * screen_width / source_width)),
-                "y": min(screen_height-1, int(step["y"] * screen_height / source_height)),
-            })
-        else:
-            mapped_steps.append(step)
-    validated = validate_plan({"steps": mapped_steps}, screen_width, screen_height)
-    completed = 0
-    for step in validated["steps"]:
-        if stop.is_set():
-            break
+            source_size: tuple[int, int] | None = None,
+            logical_size: tuple[int, int] | None = None,
+            target: dict | None = None) -> int:
+    """Run exact reviewed actions without moving the user's mouse or keyboard."""
+    if not source_size or not logical_size or not target:
+        raise ValueError("No reviewed target window or screen dimensions. Reinspect first.")
+    if min(*source_size, *logical_size) <= 0:
+        raise ValueError("Invalid screen dimensions.")
+    validated = validate_plan({"steps": steps}, *source_size)["steps"]
+    # Reject unsupported plans before performing even their first action.
+    selected = replace_all = False
+    for step in validated:
         kind = step["kind"]
         if kind == "click":
-            if on_step:
-                on_step((step["x"], step["y"]))
-            pyautogui.moveTo(step["x"],step["y"], duration=0.25)
+            selected, replace_all = True, False
+        elif kind == "key":
+            if step["key"] != "ctrl+a" or not selected:
+                raise ValueError("Only ctrl+a after a field click is supported without global input.")
+            replace_all = True
+        elif kind == "type":
+            if not replace_all:
+                raise ValueError("Text replacement requires click, ctrl+a, then type.")
+            replace_all = False
+        elif kind == "scroll":
+            raise ValueError("Scrolling is not supported in independent-cursor editing mode.")
+    completed = 0
+    if stop.is_set():
+        return completed
+    with open_backend(target, source_size, logical_size) as backend:
+        for step in validated:
             if stop.is_set():
                 break
-            pyautogui.click()
-        elif kind == "type":
-            pyautogui.write(step["text"], interval=0.02)
-        elif kind == "key":
-            pyautogui.hotkey(*step["key"].split("+"))
-        elif kind == "scroll":
-            pyautogui.scroll(step["amount"])
-        elif kind == "wait":
-            if stop.wait(step["seconds"]):
+            backend.check_target()
+            kind = step["kind"]
+            if kind == "click":
+                if not backend.click(step["x"], step["y"], stop=stop, on_step=on_step):
+                    break
+            elif kind == "type":
+                backend.type(step["text"])
+            elif kind == "key":
+                backend.key(step["key"])
+            elif kind == "wait" and stop.wait(step["seconds"]):
                 break
-        completed += 1
+            completed += 1
     return completed

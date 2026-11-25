@@ -1,4 +1,4 @@
-"""Windows click-through issue highlight, side bubble, and cosmetic blue agent cursor."""
+"""Windows click-through issue highlight, side bubble, and independent blue agent cursor."""
 import sys
 import time
 import tkinter as tk
@@ -15,7 +15,7 @@ def click_through(window):
         hwnd = ctypes.windll.user32.GetParent(window.winfo_id()) or window.winfo_id()
         get = ctypes.windll.user32.GetWindowLongW
         set_style = ctypes.windll.user32.SetWindowLongW
-        set_style(hwnd, -20, get(hwnd, -20) | 0x20 | 0x80000 | 0x80)
+        set_style(hwnd, -20, get(hwnd, -20) | 0x20 | 0x80000 | 0x80 | 0x08000000)
         return True
     except (OSError, AttributeError):
         return False
@@ -158,7 +158,7 @@ class DesktopOverlay:
             self.highlight = window
 
     def show_cursor(self, x, y):
-        """Blue marker only. Input automation may still move the real OS pointer."""
+        """Blue marker for a direct control action. Never moves the real OS pointer."""
         self.hide_cursor()
         window = self._transparent_window(x,y,33,40)
         if window:
