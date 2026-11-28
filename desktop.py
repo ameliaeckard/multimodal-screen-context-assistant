@@ -29,6 +29,9 @@ from src.interaction_flow import (
 )
 
 DEFAULT_MODEL = os.getenv('SCREEN_CONTEXT_MODEL', 'gpt-4o')
+# Vision-capable OpenAI models offered in the Model dropdown; the UI defaults to gpt-4o.
+MODEL_CHOICES = ('gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-5', 'gpt-5-mini')
+UI_DEFAULT_MODEL = 'gpt-4o'
 DEFAULT_SCREEN_FPS = 0.2  # One observation opportunity every five seconds.
 DEFAULT_VIDEO_FPS = 0.5
 RECHECK_UNCHANGED_SECONDS = 45
@@ -248,7 +251,7 @@ class DesktopAgent:
         self.busy = False
         self.consent = tk.BooleanVar(value=False)
         self.api_key = tk.StringVar()
-        self.model_name = tk.StringVar(value=DEFAULT_MODEL)
+        self.model_name = tk.StringVar(value=UI_DEFAULT_MODEL)
         self.screen_fps = tk.DoubleVar(value=DEFAULT_SCREEN_FPS)
         self.video_fps = tk.DoubleVar(value=DEFAULT_VIDEO_FPS)
         self.video_frame_limit = tk.IntVar(value=MAX_VIDEO_FRAMES)
@@ -306,7 +309,8 @@ class DesktopAgent:
         ttk.Label(settings, text='API key', style='App.TLabel').pack(side='left')
         ttk.Entry(settings, textvariable=self.api_key, show='*', width=29).pack(side='left', padx=(7, 16))
         ttk.Label(settings, text='Model', style='App.TLabel').pack(side='left')
-        ttk.Entry(settings, textvariable=self.model_name, width=17).pack(side='left', padx=(7, 0))
+        ttk.Combobox(settings, textvariable=self.model_name, values=MODEL_CHOICES,
+                     state='readonly', width=15).pack(side='left', padx=(7, 0))
         ttk.Checkbutton(frame, text='Allow sending captured screen / selected video frames to the AI',
                         variable=self.consent, command=self._consent_changed,
                         style='App.TCheckbutton').pack(anchor='w', pady=(0, 10))
@@ -362,6 +366,9 @@ class DesktopAgent:
         self.findings = scrolledtext.ScrolledText(frame, height=8, font=('Segoe UI', 10),
                         relief='solid', borderwidth=1, wrap='word')
         self.findings.pack(fill='both', expand=True, pady=(5, 0))
+        for pane in (self.screen_text, self.findings):
+            # Read-only panes still take focus on click so text can be selected and copied.
+            pane.bind('<Button-1>', lambda event: event.widget.focus_set(), add='+')
         self._set_text(self.screen_text, '(No observation yet)')
         self._set_text(self.findings, 'Watch screen checks periodically after you opt in. Open video analyzes selected recording frames and available audio.')
 
@@ -396,8 +403,11 @@ class DesktopAgent:
 
     @staticmethod
     def _set_text(widget: tk.Text, content: str) -> None:
+        """Replace an output pane's text while keeping it read-only for the user."""
+        widget.configure(state='normal')
         widget.delete('1.0', 'end')
         widget.insert('1.0', content)
+        widget.configure(state='disabled')
 
     def _consent_changed(self) -> None:
         if not self.consent.get():
@@ -423,7 +433,7 @@ class DesktopAgent:
         if not key:
             self.status.set('Enter an API key or set OPENAI_API_KEY. Nothing has been captured.')
             return None
-        return key, (self.model_name.get().strip() or DEFAULT_MODEL)
+        return key, (self.model_name.get().strip() or UI_DEFAULT_MODEL)
 
     def toggle_watch(self) -> None:
         if self.watching:
