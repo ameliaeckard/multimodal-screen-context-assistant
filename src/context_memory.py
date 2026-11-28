@@ -9,6 +9,10 @@ from dataclasses import dataclass
 _WORDS = re.compile(r"[a-z0-9]{3,}")
 _LIMIT = 48
 _STOP = {"the", "and", "for", "with", "that", "this", "you", "from", "your", "are"}
+# A problem that returns within this window counts as a repeat.
+REPEAT_WINDOW_SECONDS = 20 * 60
+# Share of evidence words two observations must have in common to be "the same problem".
+_SAME_PROBLEM_OVERLAP = 0.6
 
 
 def _short(value: object, limit: int = 180) -> str:
@@ -19,6 +23,10 @@ def _short(value: object, limit: int = 180) -> str:
     text = re.sub(r"https?://\S+|\b\S+@\S+\b", "[redacted]", text, flags=re.I)
     text = re.sub(r"(?i)\b(api[_ -]?key|password|token|secret)\s*[:=]\s*\S+", r"\1=[redacted]", text)
     return text
+
+
+def _tokens(text: str) -> set[str]:
+    return set(_WORDS.findall(text.lower())) - _STOP
 
 
 @dataclass(frozen=True)
@@ -102,6 +110,51 @@ class SessionMemory:
         for event in entries:
             lines.append(f"- [{event.status}] {event.application or 'unknown app'}: {event.evidence or event.task or 'screen state observed'}")
         return "\n".join(lines)[:1800]
+
+    @staticmethod
+    def _same_problem(first: MemoryEvent, second: MemoryEvent) -> bool:
+        """Fuzzy match: the model words the same error a little differently each time."""
+        if first.status not in ("issue", "possible") or second.status not in ("issue", "possible"):
+            return False
+        if first.application.lower() != second.application.lower():
+            return False
+        a, b = _tokens(first.evidence), _tokens(second.evidence)
+        if not a or not b:
+            return False
+        return len(a & b) / min(len(a), len(b)) >= _SAME_PROBLEM_OVERLAP
+
+    def recurrence(self, *, now: float | None = None,
+                   window: float = REPEAT_WINDOW_SECONDS) -> dict | None:
+        """Report when the latest problem has come back after going away.
+
+        Counts separate episodes of the same problem in the same app within the
+        window. An episode ends when that app is seen without the problem; other
+        apps in between are ignored. Returns None unless the latest observation
+        starts a new episode and there have been at least two, so a problem that
+        simply stays on screen is not reported over and over.
+        """
+        moment = time.time() if now is None else now
+        with self._lock:
+            events = list(self._events)
+        if not events or events[-1].status not in ("issue", "possible"):
+            return None
+        latest = events[-1]
+        same_app = [e for e in events
+                    if e.application.lower() == latest.application.lower()
+                    and moment - e.when <= window]
+        matches = [e is latest or self._same_problem(e, latest) for e in same_app]
+        if len(matches) >= 2 and matches[-2]:
+            return None  # still the same episode, not a return
+        episodes, first_seen, previous = 0, None, False
+        for event, match in zip(same_app, matches):
+            if match and not previous:
+                episodes += 1
+                first_seen = event.when if first_seen is None else first_seen
+            previous = match
+        if episodes < 2:
+            return None
+        return {"count": episodes, "minutes": max(1, round((moment - first_seen) / 60)),
+                "application": latest.application, "evidence": latest.evidence}
 
     def graph(self) -> dict:
         with self._lock:
