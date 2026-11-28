@@ -51,3 +51,45 @@ def test_question_does_not_replace_user_goal():
     memory.note_user_goal("Help me change the chart")
     memory.note_user_goal("What is this?")
     assert memory.graph()["explicit_goal"] == "Help me change the chart"
+
+
+def _issue(memory, evidence, now, app="Editor", status="issue"):
+    memory.record({"task": "Fix script", "application": app, "status": status,
+                   "evidence": evidence}, now=now)
+
+
+def test_recurrence_reports_a_problem_that_comes_back():
+    memory = SessionMemory()
+    _issue(memory, "SyntaxError missing colon on line 3", 100)
+    assert memory.recurrence(now=100) is None
+    _issue(memory, "", 160, status="no_issue")
+    _issue(memory, "Traceback shows SyntaxError: missing colon, line 3", 400)
+    repeat = memory.recurrence(now=400)
+    assert repeat["count"] == 2 and repeat["application"] == "Editor"
+    assert repeat["minutes"] == 5
+
+
+def test_recurrence_ignores_a_problem_that_just_stays_visible():
+    memory = SessionMemory()
+    _issue(memory, "SyntaxError missing colon on line 3", 100)
+    _issue(memory, "SyntaxError: missing colon at line 3 again", 130)
+    assert memory.recurrence(now=130) is None
+
+
+def test_recurrence_ignores_other_apps_and_different_problems():
+    memory = SessionMemory()
+    _issue(memory, "SyntaxError missing colon on line 3", 100)
+    _issue(memory, "Page failed to load", 130, app="Browser")
+    _issue(memory, "SyntaxError missing colon on line 3 still", 160)
+    assert memory.recurrence(now=160) is None  # never went away in the editor
+    _issue(memory, "", 200, status="no_issue")
+    _issue(memory, "NameError total is not defined", 260)
+    assert memory.recurrence(now=260) is None  # a different problem
+
+
+def test_recurrence_forgets_old_episodes():
+    memory = SessionMemory()
+    _issue(memory, "SyntaxError missing colon on line 3", 100)
+    _issue(memory, "", 160, status="no_issue")
+    _issue(memory, "SyntaxError missing colon on line 3", 100 + 25 * 60)
+    assert memory.recurrence(now=100 + 25 * 60) is None
