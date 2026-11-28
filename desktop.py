@@ -977,9 +977,19 @@ class DesktopAgent:
         elif self.voice and self.voice.running and data.get('user_question'):
             self.voice.resume(follow_up=True)
             self.voice_label.set('Listening for follow-up...')
+        repeat = self.memory.recurrence()
+        repeat_note = ''
+        if repeat:
+            where = f" in {repeat['application']}" if repeat['application'] else ''
+            repeat_note = (f"This problem has come back{where}: seen {repeat['count']} times "
+                           f"in the last {repeat['minutes']} min.")
         if data.get('user_question'):
             self.overlay.notify('Here is what I found',
                                 answer,
+                                data.get('region'), force=True)
+        elif repeat:
+            self.overlay.notify('This keeps coming back',
+                                repeat_note + ' ' + (data.get('explanation') or data['evidence']),
                                 data.get('region'), force=True)
         elif data.get('status') in ('issue', 'possible') and data.get('evidence'):
             self.overlay.notify("Hey, this doesn't look right.",
@@ -989,6 +999,8 @@ class DesktopAgent:
         self.issue_status.set(labels.get(data['status'], 'Not enough evidence'))
         self._set_text(self.screen_text, data['screen_text'] or '(No legible text identified.)')
         lines = []
+        if repeat_note:
+            lines.append('Repeat problem:\n' + repeat_note)
         if data.get('task'):
             lines.append('Current task (inferred): ' + data['task'])
         if data.get('reply') or data.get('user_question'):
