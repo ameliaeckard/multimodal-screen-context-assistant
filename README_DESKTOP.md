@@ -31,11 +31,11 @@ require integrations with the programs visible on the screen.
    batch of actions. Read **all** steps in the approval window. **Cancel** does
    nothing. **Approve entire plan** runs just those steps; then the assistant
    rechecks the screen. **STOP actions** stops before the next step.
-5. During approved mouse actions on Windows, the blue agent marker appears
-   near the target and disappears after the plan ends. This is a *visual second
-   cursor*, not an independent OS pointer. `pyautogui` still briefly moves the
-   real pointer because standard Windows GUI automation uses the active pointer.
-   Moving the mouse into the top-left corner triggers PyAutoGUI's failsafe.
+5. During approved actions on Windows, the blue agent marker appears near
+   the target and disappears after the plan ends. It is a visual marker, not
+   a second OS pointer. Windows UI Automation interacts directly with compatible
+   accessible controls without moving the physical mouse. Unsupported controls
+   fail without a global-input fallback. Use STOP to interrupt subsequent steps.
 
 ### Optional offline voice activation
 
@@ -97,8 +97,8 @@ real-world activation accuracy.
 - No background app integrations, file scraping, or application API access.
   An optional local MCP stdio server can run independently. Install via
   `py -m pip install -r requirements-mcp.txt`, then configure an MCP client
-  to start `py -m src.mcp_server`. It exposes action proposal staging
-  and execution only after a local physical-desktop approval dialog.
+  to start `py -m src.mcp_server`. It exposes action proposal staging. Execution is currently blocked because
+  this standalone server does not bind a reviewed target window and screenshot dimensions.
   It does not access the GUI application's in-memory task context.
 - The Windows overlay uses click-through transparent top-level windows.
   On non-Windows systems, the bubble works but highlights and the blue
@@ -114,7 +114,8 @@ real-world activation accuracy.
 - Do not activate screen monitoring or voice in the presence of other
   people's private information without consent. Disable capture and voice
   before working with passwords or sensitive data.
-- Voice synthesis and conversational turn-taking require manual Windows tests; CI does not play audio.\n- The assistant cannot recover a step that already made an irreversible
+- Voice synthesis and conversational turn-taking require manual Windows tests; CI does not play audio.
+- The assistant cannot recover a step that already made an irreversible
   change, and STOP takes effect between actions, not in the middle of typing.
 
 ## Tests
@@ -148,7 +149,7 @@ another reviewed batch. The executor revalidates planned actions, adjusts
 screenshot pixel coordinates to the OS mouse coordinate space on scaled
 Windows displays, and hides the main assistant window while acting to avoid
 covering the target. A small floating STOP control appears during actions;
-PyAutoGUI's top-left mouse failsafe remains active. The application
+Global mouse automation is not used. The application
 rechecks the screen after finishing or cancelling.
 
 `KeyboardInterrupt` during `py desktop.py` generally means the app was

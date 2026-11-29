@@ -14,12 +14,8 @@ from .window_actions import open_backend
 from dataclasses import dataclass
 from io import BytesIO
 
-# Narrow set of desktop navigation/editing shortcuts. Never accept arbitrary
-# system shortcuts from screen content or model responses.
-KEYS = {"enter", "esc", "tab", "backspace", "delete", "up", "down", "left",
-        "right", "home", "end", "ctrl+home", "ctrl+end", "ctrl+f",
-        "ctrl+a", "ctrl+z", "ctrl+s", "ctrl+c", "ctrl+v",
-        "shift+tab", "shift+left", "shift+right"}
+# Only semantic select-all is supported by Windows UI Automation.
+KEYS = {"ctrl+a"}
 
 
 def normalize_shortcut(value: object) -> str:
@@ -35,10 +31,10 @@ def normalize_shortcut(value: object) -> str:
     if candidate not in KEYS:
         raise ValueError(
             f"Unsupported keyboard shortcut {value!r}. "
-            "Only the explicitly permitted navigation/editing shortcuts are available."
+            "Only ctrl+a for whole-field replacement is supported."
         )
     return candidate
-KINDS = {"click", "type", "key", "scroll", "wait"}
+KINDS = {"click", "type", "key", "wait"}
 # Prevent runaway loops. Unlike the earlier six-step limit, a plan may contain
 # enough individual steps for a substantial task, all displayed before approval.
 MAX_REVIEWED_STEPS = 128
@@ -50,7 +46,6 @@ Each step must be one of:
 {kind:"click", x:integer, y:integer}
 {kind:"type", text:string}
 {kind:"key", key:string}
-{kind:"scroll", amount:integer}
 {kind:"wait", seconds:number}
 Use screenshot pixel coordinates and only actions explicitly useful to the user's request.
 Iris uses Windows accessibility controls without moving the physical mouse. Only click a
@@ -97,16 +92,24 @@ def validate_plan(raw: dict, width: int, height: int) -> dict:
         elif kind == "key":
             key = normalize_shortcut(row.get("key"))
             safe.append({"kind": kind, "key": key})
-        elif kind == "scroll":
-            amount = row.get("amount")
-            if isinstance(amount, bool) or not isinstance(amount, int) or not -5 <= amount <= 5:
-                raise ValueError("Scroll must be an integer between -5 and 5.")
-            safe.append({"kind": kind, "amount": amount})
         else:
             seconds = row.get("seconds", 0)
             if isinstance(seconds, bool) or not isinstance(seconds, (int,float)) or not 0.1 <= seconds <= 3:
                 raise ValueError("Wait must be between 0.1 and 3 seconds.")
             safe.append({"kind":kind,"seconds":float(seconds)})
+    # Reject incomplete or unsupported sequences before presenting a review.
+    i = 0
+    while i < len(safe):
+        step = safe[i]
+        if step["kind"] in {"key", "type"}:
+            raise ValueError("Text replacement requires click, ctrl+a, then type.")
+        if (step["kind"] == "click" and i + 1 < len(safe)
+                and safe[i + 1]["kind"] == "key"):
+            if i + 2 >= len(safe) or safe[i + 2]["kind"] != "type":
+                raise ValueError("Text replacement requires click, ctrl+a, then type.")
+            i += 3
+        else:
+            i += 1
     return {"summary": str(raw.get("summary", ""))[:360],
             "uncertainty": str(raw.get("uncertainty", ""))[:360],
             "steps": safe}
@@ -155,11 +158,9 @@ def describe_step(step: dict) -> str:
     if kind == "click":
         return f"Click screen at ({step['x']}, {step['y']})"
     if kind == "type":
-        return "Type: " + repr(step["text"][:90])
+        return "Replace entire field with: " + repr(step["text"])
     if kind == "key":
         return "Press " + step["key"]
-    if kind == "scroll":
-        return f"Scroll {step['amount']} notches"
     return f"Wait {step['seconds']} seconds"
 
 
@@ -173,22 +174,6 @@ def execute(steps: list[dict], *, stop: threading.Event, on_step=None,
     if min(*source_size, *logical_size) <= 0:
         raise ValueError("Invalid screen dimensions.")
     validated = validate_plan({"steps": steps}, *source_size)["steps"]
-    # Reject unsupported plans before performing even their first action.
-    selected = replace_all = False
-    for step in validated:
-        kind = step["kind"]
-        if kind == "click":
-            selected, replace_all = True, False
-        elif kind == "key":
-            if step["key"] != "ctrl+a" or not selected:
-                raise ValueError("Only ctrl+a after a field click is supported without global input.")
-            replace_all = True
-        elif kind == "type":
-            if not replace_all:
-                raise ValueError("Text replacement requires click, ctrl+a, then type.")
-            replace_all = False
-        elif kind == "scroll":
-            raise ValueError("Scrolling is not supported in independent-cursor editing mode.")
     completed = 0
     if stop.is_set():
         return completed

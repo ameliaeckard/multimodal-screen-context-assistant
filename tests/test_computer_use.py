@@ -5,9 +5,10 @@ from src.context_memory import SessionMemory
 
 def test_plan_restricts_actions_and_bounds():
     good = validate_plan({"summary":"Inspect settings","steps":[
-        {"kind":"click","x":100,"y":50},{"kind":"key","key":"ctrl+s"},
+        {"kind":"click","x":100,"y":50},{"kind":"key","key":"ctrl+a"},
+        {"kind":"type","text":"corrected"},
         {"kind":"wait","seconds":0.2}]},1920,1080)
-    assert len(good["steps"]) == 3
+    assert len(good["steps"]) == 4
     assert "100" in describe_step(good["steps"][0])
     with pytest.raises(ValueError):
         validate_plan({"steps":[{"kind":"click","x":4000,"y":22}]},1920,1080)
@@ -33,11 +34,10 @@ def test_memory_does_not_save_screen_transcript():
 
 def test_normalized_shortcuts_stay_allowlisted():
     from src.computer_use import normalize_shortcut
-    assert normalize_shortcut("CONTROL + S") == "ctrl+s"
-    assert normalize_shortcut("Escape") == "esc"
-    assert normalize_shortcut("Ctrl + F") == "ctrl+f"
-    with pytest.raises(ValueError, match="Unsupported"):
-        normalize_shortcut("ctrl+alt+delete")
+    assert normalize_shortcut("CONTROL + A") == "ctrl+a"
+    for shortcut in ("ctrl+s", "Escape", "ctrl+f", "ctrl+alt+delete"):
+        with pytest.raises(ValueError, match="Unsupported"):
+            normalize_shortcut(shortcut)
 
 
 def test_plan_repairs_unsupported_model_shortcut_without_executing():
@@ -50,14 +50,20 @@ def test_plan_repairs_unsupported_model_shortcut_without_executing():
             self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
         def create(self, **kwargs):
             self.calls.append(kwargs)
-            key = "ctrl+shift+z" if len(self.calls) == 1 else "control + s"
-            plan = {"summary": "Navigate safely", "steps": [{"kind": "key", "key": key}]}
+            key = "ctrl+shift+z" if len(self.calls) == 1 else "control + a"
+            plan = {"summary": "Replace field", "steps": [
+                {"kind": "click", "x": 10, "y": 10},
+                {"kind": "key", "key": key},
+                {"kind": "type", "text": "corrected"}]}
             return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
                 content=json.dumps(plan)))])
     client = FakeModel()
     result = request_plan(b"fake png", client, model="fake", issue="edit field",
                           context="mock", width=640, height=480)
-    assert result["steps"] == [{"kind": "key", "key": "ctrl+s"}]
+    assert result["steps"] == [
+        {"kind": "click", "x": 10, "y": 10},
+        {"kind": "key", "key": "ctrl+a"},
+        {"kind": "type", "text": "corrected"}]
     assert len(client.calls) == 2
     assert "REJECTED" in str(client.calls[1]["messages"])
 
@@ -84,7 +90,7 @@ def test_plan_returns_non_executable_fallback_after_repeated_bad_actions():
 
 def test_multi_action_plan_no_longer_six_step_limited():
     from src.computer_use import MAX_REVIEWED_STEPS
-    steps = [{"kind": "scroll", "amount": 1} for _ in range(30)]
+    steps = [{"kind": "wait", "seconds": 0.1} for _ in range(30)]
     plan = validate_plan({"summary": "Move through document", "steps": steps}, 1600, 900)
     assert len(plan["steps"]) == 30
     with pytest.raises(ValueError, match="at most"):
@@ -158,3 +164,21 @@ def test_stopped_plan_never_opens_backend(monkeypatch):
     assert computer_use.execute([{"kind": "click", "x": 10, "y": 10}],
                                 stop=stop, source_size=(100, 100),
                                 logical_size=(100, 100), target={"hwnd": 42}) == 0
+
+
+@pytest.mark.parametrize("steps", [
+    [{"kind": "scroll", "amount": 1}],
+    [{"kind": "key", "key": "ctrl+a"}],
+    [{"kind": "click", "x": 1, "y": 1}, {"kind": "key", "key": "ctrl+a"}],
+    [{"kind": "click", "x": 1, "y": 1}, {"kind": "type", "text": "x"}],
+    [{"kind": "click", "x": 1, "y": 1}, {"kind": "key", "key": "ctrl+a"},
+     {"kind": "wait", "seconds": 0.1}, {"kind": "type", "text": "x"}],
+])
+def test_incomplete_or_unsupported_plan_rejected_before_review(steps):
+    with pytest.raises(ValueError):
+        validate_plan({"steps": steps}, 100, 100)
+
+
+def test_review_displays_complete_replacement():
+    value = "x" * 100 + "END"
+    assert "END" in describe_step({"kind": "type", "text": value})

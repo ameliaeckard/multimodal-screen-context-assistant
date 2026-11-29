@@ -47,7 +47,7 @@ def local_approval(plan: dict) -> bool:
     try:
         description = plan["summary"] + "\n\n" + "\n".join(
             f"{i}. {describe_step(s)}" for i,s in enumerate(plan["steps"],1))
-        description += "\n\nThe real mouse cursor can move. Approve this entire batch?"
+        description += "\n\nApprove this entire batch of targeted accessibility actions?"
         return bool(messagebox.askyesno("Local MCP action approval",description,parent=root))
     finally:
         root.destroy()
@@ -72,7 +72,7 @@ def main() -> None:
     @mcp.tool()
     def capabilities() -> str:
         """Return the supported app-agnostic, approval-gated desktop actions."""
-        return "Stage a bounded plan of click/type/key/scroll/wait steps; local user must approve before execution."
+        return "Stage a bounded plan of accessible-control clicks, waits, or complete field replacements (click, ctrl+a, type). Standalone MCP execution is currently unavailable pending reviewed target binding."
 
     @mcp.tool()
     def propose_actions(plan_json: str) -> dict:
