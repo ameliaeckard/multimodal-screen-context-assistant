@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import os
+import re
 import sys
 
 
@@ -35,6 +36,15 @@ def snapshot_target() -> dict:
             "title": gui.GetWindowText(hwnd)[:120]}
 
 
+class UnsupportedControl(RuntimeError):
+    """A control cannot be safely identified or operated."""
+
+
+def require_same_control(expected, actual):
+    if not expected or expected != actual:
+        raise UnsupportedControl("The reviewed control changed or is no longer identifiable. Reinspect and approve again.")
+
+
 class WindowActions:
     """An approved plan is confined to one unchanged top-level window."""
 
@@ -45,6 +55,7 @@ class WindowActions:
         self.source_size = source_size
         self.logical_size = logical_size
         self.selected = None
+        self.selected_binding = None
         self.replace_all = False
         self.check_target()
         from pywinauto.uia_element_info import UIAElementInfo
@@ -111,8 +122,52 @@ class WindowActions:
                 or control.element_info.element.CurrentIsPassword):
             raise RuntimeError("The reviewed control is no longer available.")
 
-    def click(self, x, y, *, stop, on_step=None):
+    def fingerprint(self, control):
+        """Read UIA identity and required pattern, not the editable field value."""
+        info = control.element_info
+        kind = info.control_type
+        patterns = {"Edit": "value", "CheckBox": "toggle", "ToggleButton": "toggle",
+                    "RadioButton": "selection_item", "ListItem": "selection_item",
+                    "DataItem": "selection_item", "Button": "invoke"}
+        pattern = patterns.get(kind)
+        if not pattern:
+            raise UnsupportedControl("Unsupported accessibility control type.")
+        try:
+            interface = getattr(control, "iface_" + pattern)
+            if pattern == "value" and interface.CurrentIsReadOnly:
+                raise UnsupportedControl("The reviewed field is read-only.")
+        except self.no_pattern as exc:
+            raise UnsupportedControl("The required accessibility pattern is unavailable.") from exc
+        name = str(info.name or "")
+        if re.search(r"\b(delete|erase|purchase|pay|send|password|reset|shutdown|uninstall)\b", name, re.I):
+            raise UnsupportedControl("Potentially destructive or sensitive control refused.")
+        runtime_id = tuple(int(n) for n in (info.element.GetRuntimeId() or ()))
+        if not runtime_id:
+            raise UnsupportedControl("No reliable accessibility runtime identity.")
+        rect = info.rectangle
+        parents = []
+        parent = info.parent
+        for _ in range(8):
+            if parent is None:
+                break
+            parents.append((int(parent.handle or 0), str(parent.control_type or ""),
+                            str(parent.automation_id or ""), str(parent.name or "")[:120]))
+            if parent.handle == self.target["hwnd"]:
+                break
+            parent = parent.parent
+        return {"runtime_id": runtime_id, "handle": int(info.handle or 0),
+                "process_id": int(info.process_id), "automation_id": str(info.automation_id or ""),
+                "type": kind, "name": name[:160], "parents": tuple(parents),
+                "rectangle": (rect.left, rect.top, rect.right, rect.bottom), "pattern": pattern}
+
+    def bind(self, x, y):
+        return self.fingerprint(self._control(x, y))
+
+    def click(self, x, y, *, stop, on_step=None, expected=None):
+        if expected is None:
+            raise UnsupportedControl("No reviewed accessibility identity.")
         control = self._control(x, y)
+        require_same_control(expected, self.fingerprint(control))
         if on_step:
             on_step(self.marker_point(x, y))
             # Allow the UI thread to display Iris's blue marker before acting.
@@ -120,9 +175,12 @@ class WindowActions:
                 return False
         if stop.is_set():
             return False
+        control = self._control(x, y)
         self._check_control(control)
+        require_same_control(expected, self.fingerprint(control))
         kind = control.element_info.control_type
         self.selected = None
+        self.selected_binding = None
         self.replace_all = False
         if kind == "Edit":
             try:
@@ -133,6 +191,7 @@ class WindowActions:
                 raise RuntimeError("The selected field is read-only.")
             # Select an edit target without moving the user's caret or focus.
             self.selected = control
+            self.selected_binding = expected
             return True
         # Invoke only documented control patterns, never click_input()/set_focus().
         try:
@@ -152,6 +211,7 @@ class WindowActions:
         if key != "ctrl+a" or self.selected is None:
             raise RuntimeError("Select an editable field before requesting a whole-field replacement.")
         self._check_control(self.selected)
+        require_same_control(self.selected_binding, self.fingerprint(self.selected))
         # Semantic select-all for Iris only: do not send global keyboard input.
         self.replace_all = True
 
@@ -159,6 +219,7 @@ class WindowActions:
         if self.selected is None or not self.replace_all:
             raise RuntimeError("Direct typing requires an approved field click and ctrl+a first.")
         self._check_control(self.selected)
+        require_same_control(self.selected_binding, self.fingerprint(self.selected))
         value = self.selected.iface_value
         if value.CurrentIsReadOnly:
             raise RuntimeError("The selected field is read-only.")
