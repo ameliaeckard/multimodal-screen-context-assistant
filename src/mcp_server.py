@@ -10,7 +10,7 @@ import secrets
 import threading
 import time
 
-from src.computer_use import validate_plan, describe_step, execute
+from src.computer_use import validate_plan, describe_step
 
 _PLANS = {}
 _LOCK = threading.RLock()
@@ -24,10 +24,15 @@ def stage_plan(plan_json: str, width: int, height: int) -> dict:
         return {"summary":plan["summary"],"steps":[],"approval_id":None}
     token = secrets.token_urlsafe(20)
     with _LOCK:
-        _PLANS[token] = (plan,time.monotonic()+_EXPIRY_SECONDS)
+        now = time.monotonic()
+        for expired in [key for key, entry in _PLANS.items() if entry[1] < now]:
+            _PLANS.pop(expired, None)
+        if len(_PLANS) >= 64:
+            raise ValueError('Too many staged plans; wait for expiration.')
+        _PLANS[token] = (plan, now + _EXPIRY_SECONDS)
     return {"approval_id":token,"summary":plan["summary"],
             "steps":[describe_step(step) for step in plan["steps"]],
-            "note":"No changes yet; local human approval is required to execute."}
+            "note":"Preview only. Standalone execution is unavailable until target binding is implemented."}
 
 
 def _take_plan(token: str) -> dict:
@@ -56,17 +61,13 @@ def local_approval(plan: dict) -> bool:
 def execute_staged_plan(token: str, *, approver=local_approval) -> dict:
     """The reference cannot be replayed, and a human approves every batch."""
     plan = _take_plan(token)
-    if not approver(plan):
-        return {"approved":False,"steps_executed":0}
-    count = execute(plan["steps"],stop=threading.Event())
-    return {"approved":True,"steps_executed":count,
-            "expected_steps":len(plan["steps"]),
-            "note":"Action execution is not proof the intended UI outcome succeeded."}
+    # Coordinates alone do not establish the reviewed target. Fail closed.
+    return {"approved": False, "steps_executed": 0, "expected_steps": len(plan["steps"]),
+            "status": "unsupported", "note": "No reviewed target binding. Use the native desktop review."}
 
 
 def main() -> None:
     from mcp.server.fastmcp import FastMCP
-    import pyautogui
     mcp = FastMCP("Screen Context Desktop Actions")
 
     @mcp.tool()
@@ -75,14 +76,13 @@ def main() -> None:
         return "Stage a bounded plan of accessible-control clicks, waits, or complete field replacements (click, ctrl+a, type). Standalone MCP execution is currently unavailable pending reviewed target binding."
 
     @mcp.tool()
-    def propose_actions(plan_json: str) -> dict:
+    def propose_actions(plan_json: str, width: int, height: int) -> dict:
         """Stage a proposed GUI action batch. This does not execute any input."""
-        width,height = pyautogui.size()
-        return stage_plan(plan_json,int(width),int(height))
+        return stage_plan(plan_json, width, height)
 
     @mcp.tool()
     def execute_after_local_approval(approval_id: str) -> dict:
-        """Show physical desktop confirmation and execute only if approved."""
+        """Consume the preview reference and report unsupported execution."""
         return execute_staged_plan(approval_id)
 
     mcp.run(transport="stdio")

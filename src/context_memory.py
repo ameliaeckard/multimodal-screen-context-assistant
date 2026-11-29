@@ -18,11 +18,12 @@ _SAME_PROBLEM_OVERLAP = 0.6
 def _short(value: object, limit: int = 180) -> str:
     if not isinstance(value, str):
         return ""
-    text = " ".join(value.split())[:limit]
+    text = " ".join(value.split())
     # Do not retain possible secrets, URLs, e-mail addresses or numeric identifiers.
     text = re.sub(r"https?://\S+|\b\S+@\S+\b", "[redacted]", text, flags=re.I)
     text = re.sub(r"(?i)\b(api[_ -]?key|password|token|secret)\s*[:=]\s*\S+", r"\1=[redacted]", text)
-    return text
+    text = re.sub(r"\b(?:sk-[A-Za-z0-9_-]{12,}|\d{6,})\b", "[redacted]", text)
+    return text[:limit]
 
 
 def _tokens(text: str) -> set[str]:
@@ -48,6 +49,8 @@ class SessionMemory:
         self._task = ""
         self._explicit_goal = ""
         self._lock = threading.RLock()
+        self._revision = 0
+        self._repeat_reported = -1
 
     def note_user_goal(self, utterance: str) -> None:
         """Give explicit change requests priority over old observed errors.
@@ -79,6 +82,7 @@ class SessionMemory:
             if self._events and self._events[-1].task == event.task and self._events[-1].application == app and self._events[-1].status == status and self._events[-1].evidence == evidence:
                 self._events[-1] = event
             else:
+                self._revision += 1
                 self._events.append(event)
                 self._events = self._events[-self.max_events:]
 
@@ -116,12 +120,12 @@ class SessionMemory:
         """Fuzzy match: the model words the same error a little differently each time."""
         if first.status not in ("issue", "possible") or second.status not in ("issue", "possible"):
             return False
-        if first.application.lower() != second.application.lower():
+        if not first.application or first.application.lower() != second.application.lower():
             return False
         a, b = _tokens(first.evidence), _tokens(second.evidence)
         if not a or not b:
             return False
-        return len(a & b) / min(len(a), len(b)) >= _SAME_PROBLEM_OVERLAP
+        return len(a & b) / len(a | b) >= _SAME_PROBLEM_OVERLAP
 
     def recurrence(self, *, now: float | None = None,
                    window: float = REPEAT_WINDOW_SECONDS) -> dict | None:
@@ -135,26 +139,32 @@ class SessionMemory:
         """
         moment = time.time() if now is None else now
         with self._lock:
-            events = list(self._events)
-        if not events or events[-1].status not in ("issue", "possible"):
-            return None
-        latest = events[-1]
-        same_app = [e for e in events
-                    if e.application.lower() == latest.application.lower()
-                    and moment - e.when <= window]
-        matches = [e is latest or self._same_problem(e, latest) for e in same_app]
-        if len(matches) >= 2 and matches[-2]:
-            return None  # still the same episode, not a return
-        episodes, first_seen, previous = 0, None, False
-        for event, match in zip(same_app, matches):
-            if match and not previous:
-                episodes += 1
-                first_seen = event.when if first_seen is None else first_seen
-            previous = match
-        if episodes < 2:
-            return None
-        return {"count": episodes, "minutes": max(1, round((moment - first_seen) / 60)),
-                "application": latest.application, "evidence": latest.evidence}
+            events = self._events
+            if (not events or self._repeat_reported == self._revision
+                    or events[-1].status not in ("issue", "possible")):
+                return None
+            latest = events[-1]
+            if not latest.application or not _tokens(latest.evidence):
+                return None
+            episodes, first_seen, active, returned = 0, None, False, False
+            for event in events:
+                if (event.application.lower() != latest.application.lower()
+                        or not 0 <= moment - event.when <= window):
+                    continue
+                if event.status == "no_issue":
+                    active = False
+                elif self._same_problem(event, latest):
+                    if not active:
+                        episodes += 1
+                        first_seen = event.when if first_seen is None else first_seen
+                        returned = event is latest
+                    active = True
+                # Other issues and uncertain observations do not prove resolution.
+            if episodes < 2 or not returned:
+                return None
+            self._repeat_reported = self._revision
+            return {"count": episodes, "minutes": max(1, round((moment - first_seen) / 60)),
+                    "application": latest.application, "evidence": latest.evidence}
 
     def graph(self) -> dict:
         with self._lock:
@@ -167,5 +177,7 @@ class SessionMemory:
     def clear(self) -> None:
         with self._lock:
             self._events.clear()
+            self._revision = 0
+            self._repeat_reported = -1
             self._task = ""
             self._explicit_goal = ""

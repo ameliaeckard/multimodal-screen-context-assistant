@@ -93,8 +93,10 @@ class VoiceListener:
     def start(self) -> None:
         if not self.model_dir or not Path(self.model_dir).is_dir():
             raise RuntimeError("Set SCREEN_CONTEXT_VOSK_MODEL to the extracted Vosk model folder.")
-        if self.running:
-            return
+        if self.thread and self.thread.is_alive():
+            if self.running:
+                return
+            raise RuntimeError('Previous microphone session is still closing.')
         self.stop_event.clear()
         self.paused.clear()
         self.detector.reset()
@@ -116,6 +118,7 @@ class VoiceListener:
     def stop(self) -> None:
         self.stop_event.set()
         self.paused.set()
+        self.detector.reset()
 
     def _listen(self) -> None:
         try:
@@ -129,6 +132,8 @@ class VoiceListener:
                                    blocksize=4000) as stream:
                 while not self.stop_event.is_set():
                     audio, overflow = stream.read(4000)
+                    if self.stop_event.is_set():
+                        break
                     if self.paused.is_set():
                         was_paused = True
                         continue
@@ -150,6 +155,7 @@ class VoiceListener:
                             self.suspend()
                             self.on_question(question)
         except Exception as exc:
+            self.stop_event.set()
             self.on_status(f"Voice listener stopped: {type(exc).__name__}: {exc}")
         finally:
             self.stop_event.set()

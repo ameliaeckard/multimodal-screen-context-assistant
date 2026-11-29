@@ -37,6 +37,14 @@ def is_affirmative(text: str) -> bool:
     return normalized_phrase(text) in {normalized_phrase(x) for x in AFFIRMATIVE}
 
 
+def is_explicit_approval(text: str) -> bool:
+    """Reject conversational acknowledgements as authorization to execute."""
+    return normalized_phrase(text) in {
+        "yes", "yes please", "yes do it", "yes go ahead", "i approve",
+        "approve", "i confirm", "apply the changes", "make the changes",
+    }
+
+
 def is_negative(text: str) -> bool:
     return normalized_phrase(text) in {normalized_phrase(x) for x in NEGATIVE}
 

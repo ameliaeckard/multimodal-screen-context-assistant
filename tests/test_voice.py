@@ -91,3 +91,12 @@ def test_wake_prefixed_signoff():
     listener = WakePhrase()
     assert listener.feed("iris thanks that's all", now=10) is END_CONVERSATION
     assert listener.feed("what now", now=11) is None
+
+
+def test_ambiguous_acknowledgements_are_not_action_approval():
+    from src.interaction_flow import is_explicit_approval
+    for phrase in ("okay", "sounds good", "sure", "yeah", "yes but wait",
+                   "do not apply", "no", "maybe", "yes and change it"):
+        assert not is_explicit_approval(phrase)
+    assert is_explicit_approval("Yes, please.")
+    assert is_explicit_approval("I approve.")

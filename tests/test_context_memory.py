@@ -93,3 +93,38 @@ def test_recurrence_forgets_old_episodes():
     _issue(memory, "", 160, status="no_issue")
     _issue(memory, "SyntaxError missing colon on line 3", 100 + 25 * 60)
     assert memory.recurrence(now=100 + 25 * 60) is None
+
+
+def test_uncertain_and_different_issue_do_not_prove_resolution():
+    memory = SessionMemory()
+    _issue(memory, "SyntaxError missing colon", 100)
+    _issue(memory, "Unclear screen", 120, status="uncertain")
+    _issue(memory, "NameError undefined variable", 130)
+    _issue(memory, "SyntaxError missing colon", 140)
+    assert memory.recurrence(now=140) is None
+
+
+def test_repeat_notification_is_consumed_once():
+    memory = SessionMemory()
+    _issue(memory, "SyntaxError missing colon", 100)
+    _issue(memory, "", 120, status="no_issue")
+    _issue(memory, "SyntaxError missing colon", 140)
+    assert memory.recurrence(now=140)["count"] == 2
+    assert memory.recurrence(now=141) is None
+    _issue(memory, "SyntaxError missing colon", 142)
+    assert memory.recurrence(now=142) is None
+
+
+def test_unknown_application_never_claims_recurrence():
+    memory = SessionMemory()
+    _issue(memory, "SyntaxError missing colon", 100, app="")
+    _issue(memory, "", 120, app="", status="no_issue")
+    _issue(memory, "SyntaxError missing colon", 140, app="")
+    assert memory.recurrence(now=140) is None
+
+
+def test_redacts_unlabelled_key_and_numeric_identifier():
+    memory = SessionMemory()
+    _issue(memory, "sk-example1234567890 identifier 123456789", 100)
+    assert "sk-example1234567890" not in str(memory.graph())
+    assert "123456789" not in str(memory.graph())

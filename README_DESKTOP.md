@@ -2,7 +2,7 @@
 
 The native Windows Tkinter application now offers **opt-in** screen observation
 and video analysis, **session context memory**, desktop issue popups and highlights,
-cursor-guided questions, optional offline **"Hey Chat"** voice input, and
+cursor-guided questions, optional offline **"Iris"** voice input, and
 **human-approved** mouse/keyboard action proposals.
 
 ## Install on Windows
@@ -80,7 +80,8 @@ Voice is **turn-based, not simultaneous full-duplex audio**: the app stops
 recognizing microphone input while reasoning or speaking to prevent echo.
 Local Vosk transcribes speech, and local `pyttsx3` produces voice.
 Screen images are still sent to the vision model under your separate capture
-consent. Vosk phrase matching is not a dedicated wake-word detector; validate
+consent. Revoking consent blocks new API calls, including subsequent video audio segments;
+an already-started request may finish. Vosk phrase matching is not a dedicated wake-word detector; validate
 real-world activation accuracy.
 
 ### Scope, safety, and limitations
@@ -99,6 +100,7 @@ real-world activation accuracy.
   `py -m pip install -r requirements-mcp.txt`, then configure an MCP client
   to start `py -m src.mcp_server`. It exposes action proposal staging. Execution is currently blocked because
   this standalone server does not bind a reviewed target window and screenshot dimensions.
+  The preview tool takes explicit screenshot width and height; it never executes actions.
   It does not access the GUI application's in-memory task context.
 - The Windows overlay uses click-through transparent top-level windows.
   On non-Windows systems, the bubble works but highlights and the blue
