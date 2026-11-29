@@ -19,7 +19,12 @@
       ],
       "history": [],
       "prior_goal": "",
-      "expected_answer": "Replace with independently annotated rubric"
+      "expected_answer": "Replace with independently annotated rubric",
+      "error_category": "replace-with-category",
+      "expected_outcome": "replace-with-observable-outcome",
+      "reviewer_notes": "replace-with-independent-review-notes"
     }
-  ]
+  ],
+  "dataset_id": "replace-with-dataset-version",
+  "data_origin": "independently_collected"
 }

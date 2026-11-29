@@ -60,6 +60,8 @@ def execute_reviewed(plan, *, stop, on_step=None):
             return result
         size = tuple(plan["capture_size"])
         steps = validate_plan(plan, *size)["steps"]
+        if not steps:
+            raise UnsupportedControl("No executable reviewed steps.")
         bindings = plan.get("bindings", {})
         if any(i not in bindings for i, step in enumerate(steps) if step["kind"] == "click"):
             raise UnsupportedControl("Missing reviewed control binding.")
@@ -71,6 +73,10 @@ def execute_reviewed(plan, *, stop, on_step=None):
                 index = i
                 result["steps"][i]["status"] = "attempted"
                 backend.check_target()
+                if stop.is_set():
+                    result['steps'][i]['status'] = 'interrupted'
+                    result['interrupted'] = True
+                    break
                 kind = step["kind"]
                 if kind == "click":
                     if not backend.click(step["x"], step["y"], stop=stop, on_step=on_step,
@@ -93,7 +99,7 @@ def execute_reviewed(plan, *, stop, on_step=None):
                             "executed_unverified" if result["completed_steps"] == len(steps)
                             else "partial_completion")
     except Exception as exc:
-        result["failure_reason"] = type(exc).__name__
+        result["failure_reason"] = str(exc) if isinstance(exc, UnsupportedControl) else type(exc).__name__
         if index is not None:
             result["steps"][index]["status"] = "failed"
         result["status"] = ("partial_completion" if result["completed_steps"] else
@@ -135,5 +141,5 @@ def verify_execution(result, screenshot, client, *, model):
 
 
 def outcome_label(result):
-    return (f'{result["status"]}: {result["completed_steps"]}/{result["approved_steps"]} '
+    return (f'{result["status"].replace("_", " ")}: {result["completed_steps"]}/{result["approved_steps"]} '
             f'approved steps completed; verification: {result["verification"]}.')

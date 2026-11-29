@@ -1,30 +1,62 @@
 # Final demonstration
 
-Use a supported Windows desktop, a disposable file, a local Vosk model,
-an approved API key and known accessible controls. Rehearse on the actual
-machine first. Never use personal accounts, passwords or production files.
+## Rehearse on the presentation machine
 
-1. Launch with `py desktop.py`, select gpt-4o or another verified compatible
-   model, enter key, explicitly grant capture permission.
-2. Watch a normal screen briefly; then introduce a visible error in a small
-   disposable Python script or local form. Show the issue bubble and highlight.
-3. Point at a specific region and ask Iris to explain it using voice (or type
-   a question). Ask a related follow-up, then end the conversation.
-4. Resolve the issue, allow a clean same-app observation, reproduce the error
-   within 20 minutes and show the recurrence notification if observed.
-5. Open a compatible accessible Windows control; before class verify that
-   the selected app exposes Invoke or Value patterns. A disposable Windows
-   form or simple accessible text field is preferable to an unverified editor.
-6. Request a harmless change, inspect the exact reviewed target and steps,
-   demonstrate cancellation, then generate a fresh plan and explicitly approve.
-7. Show the blue marker and freely move the physical mouse. Independently
-   inspect the resulting state and compare with the post-action report.
-8. Show STOP on a harmless multi-step plan if rehearsed, clear memory, disable
-   voice and permission, explain limitations.
+Install core/desktop dependencies, optional voice requirements and a local
+Vosk model. Use a real Windows desktop and consented disposable inputs.
+Choose a vision model that works with the installed API key. Never use a
+production account or real personal data. Check actual UIA patterns before
+demonstrating changes.
 
-Fallbacks: use typed cursor questions if microphone unavailable; show the
-validated non-executable explanation for unsupported controls; use saved,
-consented screenshots and prior real evaluation outputs for network/API
-failure (label them prerecorded). If an interaction is not verified, show a
-preview without executing and describe the limitation. Never present mock
-output as a live result.
+```powershell
+py tools/demo_app.py --native
+# Browser fallback if the native form cannot launch:
+py tools/demo_app.py
+py desktop.py
+```
+
+## Controlled sequence
+
+1. Launch the controlled form and Iris. Select a compatible model and grant
+   capture permission; enable optional voice. Choose **Load valid example**.
+   Confirm the form independently reports READY. Observe the normal state.
+2. Click **Reproduce directory error** manually, leaving the visible
+   validation message on screen. Watch for Iris's issue bubble and highlight.
+3. Point at the output field and ask, "Iris, what is wrong with this field?"
+   Ask a follow-up ("Why did you suggest that?"). Check the answer against the
+   actual form rule. Say "Thank you, that's all" to end the conversation.
+4. Correct the field manually to demo:/output. Allow a clean observation.
+   Reproduce the same error within 20 minutes and observe whether it is
+   recognized as a recurrence. Repeat a different error as a negative control.
+5. Request a harmless whole-field replacement. Inspect expected outcome,
+   target and locally bound control names in the review dialog. Cancel once;
+   verify no change. Generate a fresh plan, approve explicitly and move the
+   physical mouse independently. Watch the blue marker, then compare the
+   actual READY/error state with the structured step results and verification.
+6. Demonstrate STOP or a deliberately moved target only on harmless actions.
+   Verify remaining steps did not start. Manually export the synthetic
+   interaction log if useful for independent evidence.
+7. Demonstrate generalization separately in an external app: use a disposable
+   Python editor with an explicit syntax error, a browser's local error page,
+   or a spreadsheet validation warning. Ask a read-only question about the
+   visible issue and compare with actual evidence. Do not claim a controlled
+   form result proves generalization to that external app.
+8. Show memory clearing, disable consent and voice, and close Iris.
+
+## Fallbacks
+
+- Microphone: type the cursor question and use UI approval buttons.
+- API/network: display clearly labeled previously collected outputs or
+  independently captured screenshots; do not present them as live analysis.
+- Unsupported accessibility controls: show the safe refusal and switch to
+  a preverified standard control, or demonstrate observation only.
+- Incorrect localization: acknowledge the error, ask at the cursor, record
+  the mismatch; never approve based on incorrect visual grounding.
+- Failed/partial interaction: inspect the real state and execution report.
+  Do not retry without a fresh plan and approval.
+- No graphical environment: run headless tests, show architecture and genuine
+  prerecorded evidence. The live Windows accessibility demo remains unverified.
+
+The forms are controlled synthetic environments. Their actual observed
+results must be distinguished from external application generalization and
+from mocked software tests. See [tools/README.md](../tools/README.md).

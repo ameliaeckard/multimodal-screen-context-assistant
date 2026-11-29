@@ -66,3 +66,37 @@ and complete field replacement using click, semantic ctrl+a, then type.
 The runtime checks target window identity and bounds and revalidates plans.
 The physical mouse is not moved by the backend; the blue marker is visual.
 The native GUI remains the execution path. MCP preview cannot execute.
+
+
+## Release refinement
+
+The desktop serializes foreground operations with an operation ID and tags
+watcher and voice work with separate generations. Revocation or memory
+clearing rotates the capture grant; queued model responses and speech
+completion callbacks cannot revive the old session. A running approved
+execution retains only the information required to report its local outcome
+when memory is cleared. External requests already started cannot be recalled.
+
+Memory is bounded to 48 derived events, eight task contexts and 24 short
+question/answer exchanges by default. Context selection combines inferred
+application/activity, local Windows window identity when available, explicit
+user goal and token relevance. The current task is preferred; an unrelated
+workspace or new explicit goal does not automatically inherit the previous
+task's answer history. App names are normalized conservatively for recurrence;
+different error-class tokens, task/workspace mismatches and unresolved or
+uncertain observations prevent some false recurrence alerts. The 20-minute
+window is for recurrence only. Task matching and redaction remain heuristics.
+
+Action flow: model proposal → local screenshot-region consistency check →
+UI Automation preflight → exact human review → target/control revalidation →
+structured per-step outcome → visible verification. The execution result
+records plan ID, original request, expected state, target, approved and
+completed counts, individual outcomes, timestamps and failure/interruption.
+Verification receives this result and the new image. No additional actions
+are inferred from verification. Newly revealed controls require a new
+inspection/review. The standalone MCP server remains preview-only.
+
+New modules: src/execution_result.py (review, execution record, verification);
+src/api_recovery.py (safe error classification and backoff);
+evaluation/metadata.py, judgments.py, report.py (provenance, human scoring,
+tables/figures); tools/demo_app.py (independent controlled environment).

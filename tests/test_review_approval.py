@@ -46,7 +46,12 @@ def make_agent():
     agent.voice = DummyVoice()
     agent.voice_label = DummyVar()
     agent.status = DummyVar()
-    agent.speaker = SimpleNamespace(stop=lambda: None)
+    agent.speaker = SimpleNamespace(stop=lambda: None, speaking=False)
+    from src.capture_permission import CapturePermission
+    agent.permission = CapturePermission()
+    agent.speech_generation = 0
+    agent.closed = False
+    agent.busy = False
     return agent
 
 

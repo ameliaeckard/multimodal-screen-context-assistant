@@ -16,6 +16,13 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-desktop.txt pytest
       - name: Compile sources
-        run: python -m compileall -q desktop.py src tests
+        run: python -m compileall -q desktop.py app.py live_demo.py src evaluation tools tests
       - name: Unit tests
-        run: python -m pytest -q
+        run: python -m pytest -v --junitxml=test-results.xml
+      - name: Publish test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-report
+          path: test-results.xml
+          if-no-files-found: warn

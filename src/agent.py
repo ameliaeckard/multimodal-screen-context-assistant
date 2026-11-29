@@ -33,7 +33,7 @@ def client_from_key(api_key: str | None = None):
     key = api_key or os.getenv('OPENAI_API_KEY')
     if not key:
         raise ValueError('OPENAI_API_KEY is required for model analysis.')
-    return OpenAI(api_key=key)
+    return OpenAI(api_key=key, timeout=90, max_retries=0)
 
 
 def preprocess(video_path: str | Path, work_dir: str | Path, *, fps: float = 0.5,

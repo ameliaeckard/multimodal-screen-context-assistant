@@ -70,8 +70,9 @@ class WindowActions:
         if (not self.gui.IsWindow(hwnd) or not self.gui.IsWindowVisible(hwnd)
                 or self.gui.IsIconic(hwnd)
                 or self.process.GetWindowThreadProcessId(hwnd)[1] != self.target["pid"]
-                or tuple(self.gui.GetWindowRect(hwnd)) != tuple(self.target["rect"])):
-            raise RuntimeError("The reviewed target window moved, closed or changed. Reinspect it.")
+                or tuple(self.gui.GetWindowRect(hwnd)) != tuple(self.target["rect"])
+                or ("title" in self.target and self.gui.GetWindowText(hwnd)[:120] != self.target["title"])):
+            raise UnsupportedControl("The reviewed target window moved, closed or changed. Reinspect it.")
 
     def marker_point(self, x: int, y: int) -> tuple[int, int]:
         # UI Automation uses physical screenshot pixels; Tk markers use logical coordinates.
@@ -97,7 +98,7 @@ class WindowActions:
         self.check_target()
         info = self.info_class.from_point(x, y)
         if info is None:
-            raise RuntimeError("No accessible control at the reviewed point.")
+            raise UnsupportedControl("No accessible control at the reviewed point.")
         self._inside_target(info)
         # Text inside a button is commonly a child of the actionable control.
         for _ in range(12):
@@ -105,22 +106,22 @@ class WindowActions:
             if info.control_type in {"Edit", "Button", "CheckBox", "RadioButton",
                                      "ListItem", "DataItem", "ComboBox", "ToggleButton"}:
                 if info.element.CurrentIsPassword:
-                    raise RuntimeError("Password controls cannot be edited.")
+                    raise UnsupportedControl("Password controls cannot be edited.")
                 control = self.wrapper(info)
                 if not control.is_enabled() or not control.is_visible():
-                    raise RuntimeError("The reviewed control is not enabled and visible.")
+                    raise UnsupportedControl("The reviewed control is not enabled and visible.")
                 return control
             info = info.parent
             if info is None:
                 break
-        raise RuntimeError("This page element does not expose a supported action.")
+        raise UnsupportedControl("This page element does not expose a supported action.")
 
     def _check_control(self, control):
         self.check_target()
         self._inside_target(control.element_info)
         if (not control.is_enabled() or not control.is_visible()
                 or control.element_info.element.CurrentIsPassword):
-            raise RuntimeError("The reviewed control is no longer available.")
+            raise UnsupportedControl("The reviewed control is no longer available.")
 
     def fingerprint(self, control):
         """Read UIA identity and required pattern, not the editable field value."""
@@ -178,6 +179,8 @@ class WindowActions:
         control = self._control(x, y)
         self._check_control(control)
         require_same_control(expected, self.fingerprint(control))
+        if stop.is_set():
+            return False
         kind = control.element_info.control_type
         self.selected = None
         self.selected_binding = None

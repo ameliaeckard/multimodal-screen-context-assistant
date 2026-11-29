@@ -1,66 +1,114 @@
-# Final development handoff
+# Final release refinement and academic handoff
 
-## Executive summary
+## A. Development summary
 
-The native Iris prototype and original recording pipeline are preserved.
-Three consolidated development phases address action validation, consent,
-voice and recurrence, and research/submission preparation. This is a
-research prototype awaiting full verification, not a production release.
+Starting commit: 7b15c92d6f3a808786cbcb93200f72a6a5626641.
+Ending reference: the commit containing this file on main (a commit cannot
+contain its own hash; use git log -3 --oneline). The refinement contains
+three related commits published together.
 
-## Baseline and changes
+Confirmed issues: generic post-action verification, no structured step
+outcomes, coordinate-only target binding, incomplete memory clearing,
+cross-task context contamination, absent bounded exchange history,
+persistent watcher retry behavior, stale callback risks, and incomplete
+research provenance/aggregation.
 
-- Initial memory contribution: 38307ca291ecc0fdcd239c7c9d4fe2a1b1ca9051.
-- Push 1: 5c584fd3604e17b9b9db1d1e56dba66b0b02ff37. Unified action-plan
-  allowlist and sequence validation, complete preview text, tests/docs.
-- Push 2: 52e1c400e90d4d771c35847b67e1022945d57e4d. Revocable capture
-  permission, guarded results, voice approval, recurrence, masking and
-  preview-only MCP, with regression tests.
-- Push 3: the commit containing this document. Use `git log -3 --oneline`
-  for its final hash (a commit cannot contain its own hash).
+Changes:
+- src/computer_use.py, src/window_actions.py, src/execution_result.py:
+  expected outcome, accessibility fingerprints and preflight, reviewed
+  control checks, structured outcomes, partial failure handling and
+  evidence-based verification.
+- desktop.py, src/context_memory.py, src/voice.py, src/api_recovery.py:
+  per-operation/session/watch/voice/speech generations, local workspace and
+  task context, bounded exchanges, clear invalidation, sanitized API
+  errors and interruptible bounded recovery. Previous recurrence logic
+  preserved with conservative identity/class/task matching improvements.
+- app.py, live_demo.py, src/agent.py: retain original recording/Streamlit
+  paths; explicit recording upload consent and safer API error messages.
+- tools/: local browser form and optional Windows native form with
+  synthetic validation and optional independent event log.
+- evaluation/: extend existing runner/metrics with metadata, CSV output,
+  paired human aggregation, report figures, annotated data schemas and
+  dataset guidelines. Preserve original experiments and request cap.
+- tests/test_release_execution.py, tests/test_release_memory.py,
+  tests/test_release_evaluation.py, tests/test_review_approval.py:
+  regressions/mocked synthetic fixtures and updated approval harness.
+- README files, docs/, evaluation/README.md, .gitignore: actual capabilities,
+  testing and privacy guidance, ignored raw data. Existing Linux workflow
+  now runs verbose pytest with JUnit output and compiles evaluation/tools;
+  no new workflow, Windows matrix or manual dispatch.
 
-Files in this phase: tests/test_desktop.py (headless GUI guard),
-tests/test_evaluation.py (synthetic metric tests), evaluation/ (runner,
-metrics, manifest schemas, judgment and interaction templates), docs/
-(research protocol, architecture, manual tests, demonstration, limitations,
-status), README files and .gitignore. No workflow changes.
+## B. Verification summary
 
-## Verification status
+Starting commit existing GitHub Actions run 46226559198:
+99 passed, 1 skipped, zero reported failures, 1.17 seconds in the pytest
+step. The skip is the real Tk display test on the headless runner.
+[Baseline log](https://github.com/ameliaeckard/multimodal-screen-context-assistant/actions/runs/46226559198).
 
-| Area | Classification | Evidence / gap |
+Local clone attempt failed because the execution environment could not
+resolve github.com; the full local before/after suite and clean installation
+could not be run. The existing push-triggered workflow is the available
+release test path and produces a JUnit artifact. At commit preparation
+time, the final run has not executed; inspect the exact ending commit's
+workflow result and JUnit report, not the baseline, for final counts.
+Do not treat added tests as passed until run.
+
+No real Windows accessibility/GUI test, physical microphone test, paid API
+experiment, FFmpeg media run, or independent research collection was
+performed by this refinement. Notebook source remains intact; the tracked
+notebook contained no cell outputs at inspection. Controlled demo scripts
+and original entry points need live launch verification. No model
+performance values are fabricated. Review all new test counts and failures
+before submission.
+
+## C. Feature status
+
+| Feature | Classification | Evidence / remaining gap |
 |---|---|---|
-| Core automated suite | PARTIALLY IMPLEMENTED | User supplied pre-push-3 run: 95 passed, 1 failed creating Tk due to missing DISPLAY. No post-push-3 count yet. |
-| Live screen capture and overlays | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Actual Windows display test pending. |
-| Vision model / recording pipeline | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Real model and recording evaluation pending. |
-| Cursor grounding | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | DPI and answer correctness pending. |
-| Voice and follow-up | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Real mic and synthesis tests pending. |
-| Selective memory and recurrence | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Logic tests exist; task switch and recurrence need live verification. |
-| Native approval and Windows interaction | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Backend, STOP, actual outcome and target validation pending. |
-| Standalone MCP execution | UNSUPPORTED | Preview only; no reviewed target binding. |
-| Evaluation framework | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Runner and metric tests added; real experiments not run. |
-| Privacy and reliability | PARTIALLY IMPLEMENTED | Consent gating implemented; limitations and full audit remain. |
+| Starting automated baseline | VERIFIED | 99 passed, 1 graphical skip in exact starting commit CI |
+| Final automated release | PARTIALLY IMPLEMENTED | New regression tests and JUnit workflow; final results must be checked |
+| Execution result and verification | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Structured results, partial handling, model-visible evidence; actual target outcomes pending |
+| Target and control binding | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Strict UIA fingerprint validation; provider behavior unverified |
+| Session clearing and operation isolation | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Generation guards and regressions; live cancellation/consent tests pending |
+| Task-aware memory and follow-ups | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Bounded task/workspace and exchange history; relevance remains heuristic |
+| Recurrence | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Conservative class/app/workspace checks; live resolve/return pending |
+| API recovery | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Classifier and bounded watcher delays; live recovery/STOP pending |
+| Controlled demo | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Local browser and standard WinForms variants; actual UIA support pending |
+| Original recording/Streamlit/notebook | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Preserved entry points; fresh install and real media not executed |
+| Evaluation runner and reporting | IMPLEMENTED — MANUAL VERIFICATION REQUIRED | Real output schema and synthetic test cases; real data/results outstanding |
+| Standalone MCP execution | UNSUPPORTED | Preview only; no safe target-bound execution path |
+| Universal desktop automation | UNSUPPORTED | Only supported reviewed accessibility patterns |
+| Full privacy/security assurance | PARTIALLY IMPLEMENTED | Tracked snapshot review, consent and best-effort redaction; no historical secret scan or formal safety proof |
 
-## Known test issue
+## D. Prioritized human handoff
 
-The user reported 95 passing tests and one failure at tk.Tk() with
-no DISPLAY in a headless Linux environment. The GUI test now skips only
-recognized missing-display errors; other TclError exceptions and assertion
-failures still fail. A real Windows display must run the same test.
-New metric tests are synthetic and have not been run in this environment.
+| Priority / task | Why / procedure | Successful outcome | Blocks submission? |
+|---|---|---|---|
+| 1. Release test suite | Pull main; py -m pip install -r requirements.txt -r requirements-desktop.txt; py -m pytest -v; py -m pytest -v --junitxml=test-results.xml; inspect exact CI run | No unresolved logic failures; explicit skip reasons and test report | Yes |
+| 2. Windows safety verification | Run docs/MANUAL_TESTING.md A01–A13, M08–M11 and R05–R11 | No unapproved changes, stale controls fail closed, STOP/revocation honored, actual outcome reported | Yes |
+| 3. Install and run entry points | Launch py desktop.py, py tools/demo_app.py --native or browser fallback, streamlit run app.py, original notebook with consented media; optional live_demo.py and MCP preview | Fresh setup and required project workflows launch; optional limitations recorded | Yes |
+| 4. Visual/voice/manual research checks | Run V, S and M scenarios on presentation machine with real mic/model where required | Accurate observed behavior or explicit limitations, no unsupported claims | Yes for demonstrated features |
+| 5. Collect and annotate 20–50 cases | Follow evaluation/DATASET.md; independently label and freeze manifests | Actual consented cases, independent ground truth, no private inputs in Git | Yes |
+| 6. Real experiments A–F | Follow docs/EVALUATION.md, dry run then explicit --execute and approved cap; fill judgment/interaction CSVs | Actual sample sizes, metrics, failures and paired judgments; no invented findings | Yes |
+| 7. Report and rehearse | py -m evaluation.report --help; generate tables/charts from real outputs; rehearse docs/DEMONSTRATION.md on Windows and external app | Reproducible narrative, genuine evidence and fallbacks | Yes |
+| Future: broader UIA coverage | Add verified application-independent providers only after submission | Broader compatible controls; no unsafe fallback | No |
+| Future: additional CI/platforms | Consider Windows CI for dependency tests and local privacy-preserving models | Additional coverage, not substitute for real desktop | No |
 
-## Outstanding work before submission (priority order)
+## E. Readiness
 
-1. Pull final changes and run `py -m pytest -v --junitxml=test-results.xml`.
-   Record actual pass, fail, error and skip counts; investigate any failure.
-2. On Windows run MANUAL_TESTING.md; prioritize permission revocation,
-   approval rejection, target binding, STOP, action verification and DPI.
-3. Collect independently labeled and consented research media; run A–F
-   using EVALUATION.md, respecting cost caps. Record results, sample sizes
-   and failures, and review answer correctness.
-4. Rehearse DEMONSTRATION.md on presentation hardware.
-5. Report unresolved issues honestly in the project paper and presentation.
+- Code readiness: implementation/refinement complete for the defined scope,
+  conditional on final test and Windows safety results.
+- Automated testing readiness: regression and mocked evaluation tests
+  present; final counts must be obtained from the exact ending commit.
+- Windows demonstration readiness: controlled form and guide provided;
+  actual accessibility and microphone behavior must be rehearsed.
+- Research evaluation readiness: protocols, runner, provenance and reporting
+  available; genuine annotated data and experiments still required.
+- Documentation readiness: updated for the refined implementation and
+  explicit limitations; update final run counts and actual findings after testing.
+- Academic submission readiness: NOT YET VERIFIED. Critical manual checks,
+  final automated results and authentic research evidence remain blockers.
 
-No manual Windows verification or paid API experiments were performed by
-this commit. No fabricated scores, datasets or latency measurements.
-Submission readiness is conditional on steps 1–4; outstanding issues include
-real model compatibility, context isolation, action failure recovery,
-resource behavior and graphical correctness. See LIMITATIONS.md.
+No credentials, repo permission changes, paid API calls or Git-history
+rewrites were authorized or performed. No automatic undo or unapproved
+action retry is introduced.

@@ -21,3 +21,20 @@ Results preserve failures as unscored records, not true negatives. The runner
 calls the actual desktop analysis function, not a mock model. No desktop
 computer actions are invoked. A replay uses simulated time and is not a live
 latency benchmark.
+
+
+## Collection, metadata and figures
+
+Read [DATASET.md](DATASET.md) for the annotation protocol. The runner emits
+exclusive JSON, JSONL, summary CSV and trial CSV paths with experiment and
+environment metadata. Do not move or edit collected inputs after freezing
+the manifest; preserve the manifest checksum.
+
+```powershell
+py -m pytest tests/test_release_evaluation.py -v
+py -m evaluation.report --run evaluation/results/detection.json --output-dir evaluation/results/detection-report
+```
+
+Use `--judgments` and `--interaction` with completed CSV templates for
+human metrics and paired comparisons. The report rejects synthetic model
+outputs. No supplied examples contain collected research observations.

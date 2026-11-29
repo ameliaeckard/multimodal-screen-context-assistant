@@ -54,3 +54,34 @@ For A tests, record approved steps, completed steps, independently observed
 effect and whether verification correctly represented it. A screenshot or
 model assertion alone is not proof of action success. For the graphical pytest
 test, run `py -m pytest tests/test_desktop.py -k popup -v` on Windows.
+
+
+## Release refinement scenarios
+
+Record tester, date, commit, actual independent result and status for each.
+Do not mark these PASS until performed on the actual machine.
+
+| ID | Scenario | Procedure | Expected result | Actual result / observations | Status |
+|---|---|---|---|---|---|
+| A10 | Changed control at same coordinate | Review plan; switch form contents without moving window | Different UIA identity refuses; no replacement action | | NOT RUN |
+| A11 | Newly revealed control | Ask for a plan whose later target is not visible initially | Unbound step rejected; request separate approval | | NOT RUN |
+| A12 | Partial action | Rehearse harmless first step; invalidate second target | First completed; later failed/skipped; resulting state checked if allowed | | NOT RUN |
+| A13 | Verification blocked | After approved operation hide reviewed target or withdraw consent | No new image sent; outcome remains unverified/uncertain | | NOT RUN |
+| M08 | Clear during model request | Start question, clear memory using available memory window before completion | Old response discarded; no old context restored | | NOT RUN |
+| M09 | Clear pending review | Prepare plan and clear memory before approval | Review removed; no execution | | NOT RUN |
+| M10 | Clear during execution | With safe multi-step approved action, request clear if available | STOP requested; local outcome reported; no old history restored | | NOT RUN |
+| M11 | Clear during verification | Clear before verification response returns | Old verification not restored; local execution status retained only | | NOT RUN |
+| M12 | Same app, unrelated tasks | Switch disposable workspaces and ask an ambiguous question | Unrelated goals/exchanges not retrieved | | NOT RUN |
+| M13 | Conversational continuity | Ask why a previous answer was suggested, then sign off | Recent answer grounded; new conversation does not assume old exchange | | NOT RUN |
+| M14 | Distinct error classes | Resolve one error and show a differently named error with similar words | No false recurrence | | NOT RUN |
+| R09 | Permanent API failure | Use invalid placeholder key or inaccessible model and start watcher | Watcher stops and displays actionable sanitized message | | NOT RUN |
+| R10 | Temporary API failure | Use controlled mock failure or real temporary service interruption | Backoff, limited failures; STOP works during delay | | NOT RUN |
+| R11 | Speech callback race | Stop speech, clear or change task before old TTS completes | No stale action offer or resumed unrelated conversation | | NOT RUN |
+| D01 | Controlled form | Launch browser/native demo; trigger each scenario and correct it | Independent state and synthetic log agree | | NOT RUN |
+| D02 | External app | Inspect error in a separate real application | Grounded answer; report separately from controlled tests | | NOT RUN |
+
+For D01, record whether Invoke, Toggle, SelectionItem and Value patterns are
+actually supported on the chosen desktop. A provider that cannot expose a
+reliable runtime ID must be treated as unsupported. Windows CI (if later
+added) would not substitute for a physical desktop, microphone, or real
+user-observed verification.

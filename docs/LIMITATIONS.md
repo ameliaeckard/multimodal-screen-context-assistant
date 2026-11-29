@@ -30,3 +30,29 @@ Future work: stronger grounding/temporal modeling, more robust evaluation,
 formal capability-bound target review, accessibility preflight and action
 verification, privacy-preserving local inference, multi-monitor and other OS
 support. These are outside the present submission scope.
+
+
+## Release refinement limitations
+
+- Control fingerprints are strict and provider-dependent. Runtime ID,
+  hierarchy or bounds changes can cause conservative refusal; an action that
+  reveals a new control needs another reviewed plan. The preflight compares
+  immediate click regions and validates currently exposed patterns; it is
+  not proof of all semantic safety, and destructive-name filtering is
+  best effort. No unrestricted coordinate or global-input fallback.
+- Execution logs distinguish attempted, completed and skipped actions. A
+  failing synchronous call may have side effects; an interrupted operation
+  cannot be automatically undone. Model-visible confirmation is not an
+  independent test result. Verification is unavailable when target visibility
+  or permission is lost.
+- Task/context matching uses local window identity when available, inferred
+  app/activity and text overlap. It can split related tasks or merge similar
+  ones and may miss recurrences; no unrestricted 20-minute memory. History
+  is bounded, temporary and redacted best-effort. Clearing stops new work
+  from the old session, but cannot recall already-sent data.
+- The controlled browser/WinForms demo has not been executed on a physical
+  Windows machine in this development environment. Actual accessibility
+  patterns, DPI, microphone, model behavior and hardware remain validation
+  requirements. Report controlled and generalization outcomes separately.
+- Reproducibility tools and synthetic fixtures are not a collected dataset,
+  and do not establish model accuracy, latency, cost or task success.

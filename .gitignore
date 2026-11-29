@@ -12,3 +12,9 @@ outputs/sessions/
 evaluation/data/
 evaluation/results/
 test-results.xml
+
+# Local collected research media and demo exports (keep .gitkeep).
+data/raw/*
+!data/raw/.gitkeep
+iris-demo-events.json
+evaluation/figures/

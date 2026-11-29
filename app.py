@@ -10,6 +10,7 @@ import streamlit as st
 from src.agent import (analyze, client_from_key, export_report, follow_up,
                        preprocess, transcribe)
 from src.pipeline import stamp
+from src.api_recovery import classify_failure
 
 st.set_page_config(page_title='Screen Context Assistant', page_icon='🖥️', layout='wide')
 st.title('Screen Context Assistant')
@@ -27,6 +28,7 @@ with st.sidebar:
     hash_threshold = st.slider('Similar-frame threshold', 0, 12, 2,
                  help='Lower values retain more small visual changes. 0 is safest for subtle errors.')
     st.info('AI analysis sends selected frames and any extracted speech audio to OpenAI. Review recordings for secrets and personal data before enabling it.')
+    consent_upload = st.checkbox('I authorize sending this recording evidence and audio to the model service.') if mode == 'AI analysis' else False
 
 uploaded = st.file_uploader('Screen recording', type=['mp4','mov','webm','mkv'])
 task_hint = st.text_input('Task context (optional)', placeholder='User is trying to debug a Python script')
@@ -79,7 +81,7 @@ if uploaded:
         else:
             if not api_key and not os.getenv('OPENAI_API_KEY'):
                 st.warning('Enter an API key in the sidebar or set OPENAI_API_KEY to use AI analysis.')
-            if st.button('2. Transcribe and analyze with AI', disabled=not (api_key or os.getenv('OPENAI_API_KEY')) or not bundle['frames']):
+            if st.button('2. Transcribe and analyze with AI', disabled=not consent_upload or not (api_key or os.getenv('OPENAI_API_KEY')) or not bundle['frames']):
                 try:
                     client = client_from_key(api_key)
                     with st.spinner('Transcribing audio and analyzing frames. API usage may incur charges...'):
@@ -88,7 +90,7 @@ if uploaded:
                         analyze(bundle, client, model=model, task_hint=task_hint)
                     st.session_state.history = []
                 except Exception as exc:
-                    st.error(f'AI analysis failed: {type(exc).__name__}: {exc}')
+                    st.error(classify_failure(exc).message)
             if bundle.get('transcript'):
                 with st.expander('Timestamped transcript'):
                     for seg in bundle['transcript']:
@@ -107,8 +109,8 @@ if uploaded:
                 st.subheader('Ask about this recording')
                 for item in st.session_state.get('history', []):
                     with st.chat_message(item['role']): st.write(item['content'])
-                question = st.chat_input('What error appeared around 01:10?')
-                if question:
+                question = st.chat_input('What error appeared around 01:10?', disabled=not consent_upload or not (api_key or os.getenv('OPENAI_API_KEY')))
+                if question and consent_upload:
                     try:
                         answer = follow_up(bundle, question, client_from_key(api_key),
                             model=model, history=st.session_state.get('history', []))
@@ -116,6 +118,6 @@ if uploaded:
                             {'role':'user','content':question}, {'role':'assistant','content':answer}])
                         st.rerun()
                     except Exception as exc:
-                        st.error(f'Follow-up failed: {type(exc).__name__}: {exc}')
+                        st.error(classify_failure(exc).message)
 else:
     st.info('Choose a short recording to begin. Test with a two-minute Python error or form interaction.')

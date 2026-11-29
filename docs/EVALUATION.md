@@ -106,3 +106,43 @@ excluded trials, sample bias, model nondeterminism, cost, and hardware
 limitations. Compare conditions per case rather than treating repetitions
 as independent samples. Distinguish automated regression tests, live manual
 testing and research experiments.
+
+
+## Release evaluation outputs and human scoring
+
+See [dataset collection guidelines](../evaluation/DATASET.md). Manifests must
+reference images inside their own directory. Ambiguous static cases may use
+issue=null and are unscored, not normal negatives. Sampling frames require
+boolean labels aligned to independent episode intervals. Do not place
+ground-truth answers into prompt history.
+
+The existing runner now writes a JSON run, incremental JSONL journal,
+.summary.csv and .trials.csv. Output names are exclusive; choose a new
+filename for each run. Metadata includes experiment UUID, UTC timestamp,
+Git commit/dirty status, Python/OS, model/configuration, dependency versions,
+manifest ID/SHA256, planned calls and actual trial count. Git provenance is
+null if Git is unavailable. Synthetic mock runs are explicitly marked.
+Metrics include confusion counts, precision, recall, F1, FPR/FNR, mean/median
+latency, failures/unscored counts, per-condition case counts, localization
+IoU with denominator, token usage when reported, and repeat consistency.
+
+After a real run, copy judgments.template.csv and interaction.template.csv
+to evaluation/results and independently score them. Use 0 or 1 only,
+blank for missing/not applicable. Reviewer disagreement is unscored until
+adjudicated; duplicate reviewer/trial identifiers are rejected. The
+aggregator reports conflicts and matched-pair denominators, including
+delta between paired conditions. Scores for irrelevant history and
+unauthorized actions are error rates (lower is better). Preserve raw
+reviewer judgments; record an adjudicated version separately.
+
+```powershell
+py -m evaluation.report --run evaluation/results/detection.json --output-dir evaluation/results/detection-report
+py -m evaluation.report --judgments evaluation/results/judgments.csv --interaction evaluation/results/interaction.csv --output-dir evaluation/results/human-report
+```
+
+The report generator rejects synthetic model-run JSON and produces charts only
+when scored data exist. Human CSV provenance must be verified by the team;
+do not enter fictional values to populate figures. Report actual sample
+sizes, unscored/failure counts, and distinguish replay delay from live
+latency. Controlled-form trials and real external-app trials must be
+reported separately.

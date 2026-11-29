@@ -28,5 +28,7 @@
         }
       ]
     }
-  ]
+  ],
+  "dataset_id": "replace-with-sequence-set-version",
+  "data_origin": "independently_collected"
 }

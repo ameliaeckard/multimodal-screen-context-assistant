@@ -175,3 +175,39 @@ skip it explicitly; this is not a pass. Complete the real Windows checks in
 [MANUAL_TESTING.md](docs/MANUAL_TESTING.md). For research measurements, follow
 [EVALUATION.md](docs/EVALUATION.md). The standalone MCP adapter is preview-only;
 use the desktop review dialog for actual computer interaction.
+
+
+## Refined review and session lifecycle
+
+A plan now names its expected observable outcome and each locally bound
+accessibility control before approval. Iris rechecks the target and
+control identity (runtime ID, automation ID, process, type, name, parent
+chain, bounds and supported pattern) at execution. An unbound or changed
+control cannot be acted upon. If a step would reveal a new control or move
+a later one, split the work and review a new plan after inspecting the
+changed state. This deliberately favors refusal over guessing.
+
+Execution reports distinguish completed, skipped, interrupted and failed
+steps, with plan identity, timing and intended outcome. Verification compares
+the actual result against the approved intent. A model-visible confirmation
+is not independent proof of application correctness. Partial changes are
+reinspected when capture permission and target visibility allow. Iris never
+automatically retries, rolls back, or extends an approved action plan.
+
+Session memory now groups observations and short exchanges into a bounded
+set of task/workspace contexts. On Windows, local window identity helps
+select relevant prior context; otherwise inferred application/activity
+is used. Signoff ends the active conversational exchange context. Clear
+session invalidates all pending proposals, offers, speech callbacks,
+previous results, task goals and in-flight model responses, stops watching
+and voice, and requests STOP for approved actions still running. Their
+local completion status can still be reported without restoring old memory.
+Re-enable monitoring/voice after clearing. Remote data already sent to
+the API cannot be recalled by clearing local memory.
+
+The watcher stops on authentication, permission, invalid model and other
+non-retryable failures. Temporary network/rate-limit/server failures use
+interruptible exponential delays (2, 4, 8, 16 seconds, or a longer
+reasonable Retry-After); after five consecutive failures it stops.
+Long server retry delays stop monitoring for manual restart. Model
+errors are summarized without raw exception contents. No action is retried.

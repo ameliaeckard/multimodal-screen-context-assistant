@@ -101,3 +101,25 @@ def test_api_recovery_never_echoes_credentials():
     assert classify_failure(Rate(), 1).delay == 12
     assert not classify_failure(Rate(), 5).retry
     assert classify_failure(TimeoutError(), 2).delay == 4
+
+
+def test_target_window_moved_fails_closed():
+    from src.window_actions import WindowActions
+    target = WindowActions.__new__(WindowActions)
+    target.target = {"hwnd":42, "pid":5, "rect":(0,0,100,100), "title":"Example"}
+    target.gui = SimpleNamespace(IsWindow=lambda h: True, IsWindowVisible=lambda h: True,
+        IsIconic=lambda h: False, GetWindowRect=lambda h: (1,0,101,100),
+        GetWindowText=lambda h: "Example")
+    target.process = SimpleNamespace(GetWindowThreadProcessId=lambda h: (1,5))
+    with pytest.raises(UnsupportedControl):
+        target.check_target()
+
+
+def test_verification_without_evidence_stays_unverified(monkeypatch):
+    install_backend(monkeypatch)
+    result = ex.execute_reviewed(plan(), stop=threading.Event())
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(
+        create=lambda **kwargs: SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+            content='{"verdict":"confirmed","evidence":"","explanation":"guess"}'))]))))
+    verified = ex.verify_execution(result, b"synthetic", client, model="fake")
+    assert verified["status"] == "executed_unverified" and verified["verification"] == "uncertain"

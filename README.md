@@ -78,3 +78,34 @@ does not train a new computer vision model.
 The evaluation runner defaults to a dry run. Actual model experiments require
 explicit opt-in, a user-provided dataset and an API-call cap. No experimental
 results are claimed until measurements are collected.
+
+
+## Release validation
+
+The controlled form provides safe, repeatable errors independently of Iris:
+
+```powershell
+py tools/demo_app.py
+py tools/demo_app.py --native
+```
+
+The native alternative requires Windows PowerShell and standard WinForms.
+Neither demo is specially recognized by Iris. See [tools/README.md](tools/README.md).
+
+The recording notebook is at [notebooks/screen_context_template.ipynb](notebooks/screen_context_template.ipynb).
+The original recording and read-only live demos remain available with
+`streamlit run app.py` and `streamlit run live_demo.py`; install core
+requirements and FFmpeg first (Tesseract is optional for local OCR).
+AI recording analysis requires separate upload consent. To verify the release
+without paid model calls:
+
+```powershell
+py -m pytest -v --junitxml=test-results.xml
+py -m pytest tests/test_release_evaluation.py -v
+py tools/demo_app.py --print-path
+```
+
+Research data: follow [evaluation/DATASET.md](evaluation/DATASET.md).
+Generate figures only from measured results with `py -m evaluation.report --help`.
+The current status and mandatory remaining verification are in
+[docs/FINAL_STATUS.md](docs/FINAL_STATUS.md).

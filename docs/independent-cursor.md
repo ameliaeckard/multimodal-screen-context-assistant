@@ -26,3 +26,13 @@ resize the target between review and approval; execution must stop. Try an
 unsupported control; it must stop rather than moving your mouse. Repeat on
 a DPI-scaled screen. This document describes intended behavior, not a claim
 that Windows integration tests have been run.
+
+
+Release preflight binds each click to its currently exposed UI Automation
+identity and supported pattern before review. If the identity, hierarchy,
+name, bounds or required pattern changes, the plan stops rather than
+reusing coordinates. Review names and expected outcome. Controls revealed
+only by earlier steps require another inspection and approval. Partial
+completion is recorded and, when permitted and visible, verified against
+the reviewed expected state. The verification model is not independent
+ground truth.

@@ -1,5 +1,5 @@
 """Pure metrics. Unknown ground truth and failed requests are not negatives."""
-from statistics import mean
+from statistics import mean, median
 
 
 def ratio(n, d):
@@ -15,13 +15,22 @@ def detection_metrics(rows):
     fp = sum(not r["truth"] and r["prediction"] for r in valid)
     fn = sum(r["truth"] and not r["prediction"] for r in valid)
     latencies = [r["latency_s"] for r in valid if r.get("latency_s") is not None]
+    regions = [r["region_iou"] for r in valid if r.get("region_iou") is not None]
+    expected_regions = sum(r.get("expected_region") is not None for r in valid)
     return {"trials": len(rows), "scored": len(valid), "unscored": len(rows)-len(valid),
+            "failed_requests": sum(bool(r.get("error")) for r in rows),
+            "uncertain_responses": sum(r.get("status") == "uncertain" for r in valid),
             "tp": tp, "tn": tn, "fp": fp, "fn": fn,
             "accuracy": ratio(tp+tn, len(valid)), "precision": ratio(tp, tp+fp),
             "recall": ratio(tp, tp+fn), "f1": ratio(2*tp, 2*tp+fp+fn),
             "false_positive_rate": ratio(fp, fp+tn),
             "false_negative_rate": ratio(fn, fn+tp),
-            "mean_request_latency_s": mean(latencies) if latencies else None}
+            "mean_request_latency_s": mean(latencies) if latencies else None,
+            "median_request_latency_s": median(latencies) if latencies else None,
+            "latency_sample_size": len(latencies),
+            "localization_expected": expected_regions, "localization_scored": len(regions),
+            "mean_region_iou": mean(regions) if regions else None,
+            "median_region_iou": median(regions) if regions else None}
 
 
 def iou(a, b):

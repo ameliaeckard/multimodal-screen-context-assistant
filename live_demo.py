@@ -4,6 +4,7 @@ import time
 
 import streamlit as st
 from src.live import capture_primary, observe_model, observe_ocr, screen_changed
+from src.api_recovery import classify_failure
 
 st.set_page_config(page_title="Live Screen Observer", page_icon="🖥️", layout="wide")
 st.title("Read-only Live Screen Observer")
@@ -45,7 +46,7 @@ def observe():
     previous = st.session_state.live_observations[-1]["summary"] if st.session_state.live_observations else ""
     if mode.startswith("Vision"):
         from openai import OpenAI
-        result = observe_model(current, OpenAI(api_key=key or os.environ["OPENAI_API_KEY"]),
+        result = observe_model(current, OpenAI(api_key=key or os.environ["OPENAI_API_KEY"], timeout=60, max_retries=0),
                                authorized_upload=consent_upload, model=model,
                                previous_summary=previous)
     else:
@@ -59,7 +60,7 @@ if observe_once:
     try:
         observe()
     except Exception as exc:
-        st.error(f"Observation failed: {type(exc).__name__}: {exc}")
+        st.error(classify_failure(exc).message)
 
 
 @st.fragment(run_every="3s")
@@ -71,7 +72,7 @@ def watch():
             try:
                 observe()
             except Exception as exc:
-                st.error(f"Watch stopped: {type(exc).__name__}: {exc}")
+                st.error(classify_failure(exc).message)
                 st.session_state.live_running = False
     st.caption("Watching" if st.session_state.live_running else "Not watching")
     for item in reversed(st.session_state.live_observations):
