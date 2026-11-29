@@ -21,7 +21,9 @@ from src.capture_permission import CapturePermission
 from src.desktop_overlay import DesktopOverlay
 from src.voice import VoiceListener, SpeechOutput
 from src.visual_focus import focused_capture
-from src.computer_use import request_plan, describe_step, execute
+from src.computer_use import request_plan, describe_step
+from src.execution_result import prepare_review, initial_result, execute_reviewed, verify_execution, outcome_label
+from src.api_recovery import classify_failure
 from src.window_actions import snapshot_target
 from src.skills import load_skill
 from src.interaction_flow import (
@@ -192,6 +194,21 @@ def capture_png(mask: tuple[int, int, int, int] | None = None,
     return buffer.getvalue()
 
 
+def click_regions_unchanged(before, after, steps):
+    from PIL import Image, ImageChops
+    with Image.open(BytesIO(before)) as a, Image.open(BytesIO(after)) as b:
+        if a.size != b.size:
+            return False
+        for step in steps:
+            if step['kind'] != 'click':
+                continue
+            x, y = step['x'], step['y']
+            box = (max(0,x-24), max(0,y-24), min(a.width,x+25), min(a.height,y+25))
+            if ImageChops.difference(a.crop(box).convert('RGB'), b.crop(box).convert('RGB')).getbbox():
+                return False
+        return True
+
+
 def difference_score(previous: bytes | None, current: bytes) -> float:
     """Mean grayscale difference of two small previews. Used only to avoid repeat billing."""
     if previous is None:
@@ -282,6 +299,11 @@ class DesktopAgent:
         self.prepare_after_speech = False
         self.pending_offer_at = 0.0
         self.closed = False
+        self.speech_generation = 0
+        self.voice_generation = 0
+        self.watch_generation = 0
+        self.execution_active = False
+        self.last_execution = None
         self._build_ui()
         self.overlay = DesktopOverlay(self.root, self.propose_plan)
         self.logical_screen = (self.root.winfo_screenwidth(), self.root.winfo_screenheight())
@@ -412,6 +434,54 @@ class DesktopAgent:
         widget.insert('1.0', content)
         widget.configure(state='disabled')
 
+    def _invalidate_speech(self):
+        self.speech_generation += 1
+        self.prepare_after_speech = False
+        self.speaker.stop()
+
+    def _speak_current(self, message):
+        self.speech_generation += 1
+        generation = self.speech_generation
+        permission = self.permission
+        def begin():
+            if self.closed or generation != self.speech_generation or not permission.active:
+                return
+            if self.speaker.speaking:
+                self.speaker.stop()
+                self.root.after(100, begin)
+                return
+            self.speaker.speak(message, lambda: self.events.put(('speech_done', (permission, generation))))
+        begin()
+
+    def clear_session(self):
+        # Rotate the grant: all queued results from the previous session are stale.
+        self.permission.revoke()
+        if self.consent.get():
+            self.permission = CapturePermission()
+        self.stop_watching()
+        self._invalidate_speech()
+        self.voice_generation += 1
+        self.pending_offer_at = 0.0
+        if self.review_dialog is not None:
+            self.cancel_review()
+        if self.voice:
+            self.voice.stop()
+            self.voice_button.configure(text='Voice: off')
+            self.voice_label.set('Voice off')
+        if self.execution_active:
+            self.action_stop.set()
+        self.last_execution = None
+        self.last_result = None
+        self.pending_plan = None
+        self.plan_settings = None
+        self.memory.clear()
+        self.query_text.set('')
+        self.issue_status.set('Nothing checked yet')
+        self._set_text(self.screen_text, '')
+        self._set_text(self.findings, '')
+        self.overlay.dismiss()
+        self.status.set('Session cleared. Restart monitoring or voice when ready. Running approved actions will stop and report locally.')
+
     def _consent_changed(self) -> None:
         if self.consent.get():
             if not self.permission.active:
@@ -419,7 +489,8 @@ class DesktopAgent:
             return
         if not self.consent.get():
             self.permission.revoke()
-            self.prepare_after_speech = False
+            self._invalidate_speech()
+            self.voice_generation += 1
             self.pending_offer_at = 0.0
             if self.review_dialog is not None:
                 self.cancel_review()
@@ -459,22 +530,25 @@ class DesktopAgent:
         if settings is None:
             return
         self.watch_stop.clear()
+        self.watch_generation += 1
         self.watch_button.configure(text='Stop watching')
         self.status.set(f'Watching at {self.screen_fps.get():g} FPS. Unchanged screens are mostly skipped.')
-        self.watch_thread = threading.Thread(target=self._watch_worker, args=settings, daemon=True)
+        self.watch_thread = threading.Thread(target=self._watch_worker, args=(*settings, self.watch_generation), daemon=True)
         self.watch_thread.start()
 
     def stop_watching(self) -> None:
         self.watch_stop.set()
+        self.watch_generation += 1
         self.watch_button.configure(text='Watch screen')
         self.status.set('Stopped. No new screenshots will be captured.')
 
-    def _watch_worker(self, key: str, model: str, permission: CapturePermission) -> None:
+    def _watch_worker(self, key: str, model: str, permission: CapturePermission, generation: int) -> None:
         try:
             from openai import OpenAI
             client = permission.wrap_client(OpenAI(api_key=key, timeout=60, max_retries=0))
             last_image: bytes | None = None
             last_call = 0.0
+            failures = 0
             while not self.watch_stop.is_set() and permission.active:
                 try:
                     permission.check()
@@ -485,20 +559,26 @@ class DesktopAgent:
                         if self.watch_stop.is_set():
                             break
                         result = ask_model([('now', screenshot, 'image/png')], client, model=model,
-                                           context=self.memory.context())
+                                           context='')
                         if permission.active and not self.watch_stop.is_set():
-                            self.events.put(('watch_result', (permission, result)))
+                            self.events.put(('watch_result', (permission, generation, result)))
                         last_image, last_call = screenshot, now
+                        failures = 0
                     else:
-                        self.events.put(('status', 'Watching. Screen unchanged; no new API call.'))
+                        self.events.put(('watch_status', (permission, generation, 'Watching. Screen unchanged; no new API call.')))
                 except Exception as exc:
-                    self.events.put(('watch_error', f'Watch check failed: {type(exc).__name__}: {exc}'))
+                    failures += 1
+                    recovery = classify_failure(exc, failures)
+                    self.events.put(('watch_error', (permission, generation, recovery.message)))
+                    if not recovery.retry or self.watch_stop.wait(recovery.delay) or not permission.active:
+                        break
+                    continue
                 if self.watch_stop.wait(self.watch_interval_seconds):
                     break
         except Exception as exc:
-            self.events.put(('watch_error', f'Watcher failed to start: {type(exc).__name__}: {exc}'))
+            self.events.put(('watch_error', (permission, generation, classify_failure(exc).message)))
         finally:
-            self.events.put(('watch_stopped', None))
+            self.events.put(('watch_stopped', (permission, generation)))
 
     def check_once(self) -> None:
         if self.busy or self.watching or self.review_dialog is not None:
@@ -519,7 +599,7 @@ class DesktopAgent:
             permission.check()
             screenshot = capture_png(mask=self.overlay.cover_boxes(), logical_size=self.logical_screen)
         except Exception as exc:
-            self.events.put(('error', f'Capture failed: {exc}'))
+            self.events.put(('guarded_error', (permission, classify_failure(exc).message)))
             screenshot = None
         finally:
             self.root.deiconify()
@@ -534,7 +614,7 @@ class DesktopAgent:
                                    context=self.memory.context())
                 self.events.put(('guarded_result', (permission, result)))
             except Exception as exc:
-                self.events.put(('error', f'Analysis failed: {type(exc).__name__}: {exc}'))
+                self.events.put(('guarded_error', (permission, classify_failure(exc).message)))
         threading.Thread(target=worker, daemon=True).start()
 
     def open_video(self) -> None:
@@ -562,7 +642,7 @@ class DesktopAgent:
                                        model=settings[1], fps=video_fps, max_frames=frame_limit)
                 self.events.put(('guarded_result', (permission, result)))
             except Exception as exc:
-                self.events.put(('error', f'Video analysis failed: {type(exc).__name__}: {exc}'))
+                self.events.put(('guarded_error', (settings[2], classify_failure(exc).message)))
         threading.Thread(target=worker, daemon=True).start()
 
 
@@ -585,6 +665,7 @@ class DesktopAgent:
             if self.voice and self.voice.running:
                 self.voice.resume(follow_up=False)
             return
+        self._invalidate_speech()
         self.pending_offer_at = 0.0
         self.memory.note_user_goal(question)
         if self.voice and self.voice.running:
@@ -607,7 +688,7 @@ class DesktopAgent:
             permission.check()
             screenshot = capture_png(mask=self.overlay.cover_boxes(), logical_size=self.logical_screen)
         except Exception as exc:
-            self.events.put(('error', 'Unable to capture screen: ' + str(exc)))
+            self.events.put(('guarded_error', (permission, classify_failure(exc).message)))
             screenshot = None
         finally:
             self.root.deiconify()
@@ -641,7 +722,8 @@ class DesktopAgent:
     def toggle_voice(self) -> None:
         if self.voice and self.voice.running:
             self.voice.stop()
-            self.prepare_after_speech = False
+            self.voice_generation += 1
+            self._invalidate_speech()
             self.pending_offer_at = 0.0
             self.speaker.stop()
             self.voice_button.configure(text='Voice: off')
@@ -654,10 +736,13 @@ class DesktopAgent:
         if self.voice and self.voice.thread and self.voice.thread.is_alive():
             self.status.set('Previous microphone session is still closing. Try again shortly.')
             return
+        grant = self.permission
+        self.voice_generation += 1
+        generation = self.voice_generation
         self.voice = VoiceListener(
-            lambda question: self.events.put(('voice_question', question)),
-            lambda status: self.events.put(('voice_status', status)),
-            on_end=lambda: self.events.put(('voice_ended', None)))
+            lambda question: self.events.put(('voice_question', (grant, generation, question))),
+            lambda status: self.events.put(('voice_status', (grant, generation, status))),
+            on_end=lambda: self.events.put(('voice_ended', (grant, generation, None))))
         try:
             self.voice.start()
         except Exception as exc:
@@ -667,7 +752,9 @@ class DesktopAgent:
         self.voice_label.set('Listening for Iris...')
 
     def stop_speaking(self) -> None:
-        self.speaker.stop()
+        self._invalidate_speech()
+        if self.voice and self.voice.running:
+            self.voice.resume(follow_up=True)
         self.voice_label.set('Stopping speech...')
 
     def show_memory(self) -> None:
@@ -683,16 +770,15 @@ class DesktopAgent:
         view.insert('1.0', '\n'.join(lines))
         view.configure(state='disabled')
         def clear():
-            self.memory.clear()
+            self.clear_session()
             window.destroy()
-            self.status.set('Session memory cleared.')
         ttk.Button(window, text='Clear all session memory', command=clear).pack(pady=(0, 10))
 
     def propose_plan(self) -> None:
         if not self.last_result:
             self.status.set('Observe or ask about an issue first.')
             return
-        if self.busy:
+        if self.busy or self.review_dialog is not None:
             self.status.set('Finish the current operation first.')
             return
         if self.watching:
@@ -723,11 +809,10 @@ class DesktopAgent:
             if snapshot_target() != target:
                 raise RuntimeError('The target window changed during capture; inspect again.')
         except Exception as exc:
-            self.events.put(('error', 'Cannot inspect screen for plan: ' + str(exc)))
+            self.events.put(('guarded_error', (permission, classify_failure(exc).message)))
             screenshot = None
-        finally:
-            self.root.deiconify()
         if screenshot is None or self.plan_settings is None:
+            self.root.deiconify()
             return
         from PIL import Image
         with Image.open(BytesIO(screenshot)) as img:
@@ -739,6 +824,7 @@ class DesktopAgent:
         issue = ("User goal: " + goal + "\nLatest request: " + request
                  + "\nSuggested correction: " + observation)[:900]
 
+        mask = self.overlay.cover_boxes()
         def worker():
             try:
                 from openai import OpenAI
@@ -748,9 +834,20 @@ class DesktopAgent:
                 plan['capture_size'] = (width, height)
                 plan['logical_size'] = logical_size
                 plan['target'] = target
+                plan['original_request'] = request or goal or observation
+                permission.check()
+                if plan['steps']:
+                    # Refuse if the target or the immediate click regions changed
+                    # between the reviewed screenshot and the accessibility inspection.
+                    if snapshot_target() != target:
+                        raise RuntimeError('Target changed during planning.')
+                    current = capture_png(mask=mask, logical_size=logical_size)
+                    if not click_regions_unchanged(screenshot, current, plan['steps']):
+                        raise RuntimeError('Target control regions changed during planning.')
+                plan = prepare_review(plan)
                 self.events.put(('guarded_plan', (permission, plan)))
             except Exception as exc:
-                self.events.put(('error', f'Planning failed: {type(exc).__name__}: {exc}'))
+                self.events.put(('guarded_error', (permission, classify_failure(exc).message)))
         threading.Thread(target=worker, daemon=True).start()
 
     def show_plan(self, plan: dict) -> None:
@@ -770,7 +867,7 @@ class DesktopAgent:
         container.pack(fill='both', expand=True)
         ttk.Label(container, text='Review what Iris will do before approving',
                   style='App.TLabel', font=('Segoe UI', 12, 'bold')).pack(anchor='w')
-        details = plan.get('summary', '') + '\n\n'
+        details = plan.get('summary', '') + '\n\nExpected outcome: ' + plan.get('expected_outcome', '') + '\n\n'
         if plan.get('target'):
             details += 'Target window: ' + plan['target']['title'] + '\n\n'
         if plan.get('uncertainty'):
@@ -779,7 +876,7 @@ class DesktopAgent:
             details += ('These ' + str(len(plan['steps'])) + ' steps will run in order '
                         'only after approval:\n\n')
             details += '\n'.join(
-                f"{index}. {describe_step(step)}" for index, step in enumerate(plan['steps'], 1))
+                f"{index}. {describe_step(step)}" + (f" | reviewed control: {plan['bindings'][index-1]['type']} {plan['bindings'][index-1]['name']!r}" if index-1 in plan.get('bindings', {}) else "") for index, step in enumerate(plan['steps'], 1))
         else:
             details += 'No executable steps were proposed. No changes can be approved.'
         view = scrolledtext.ScrolledText(container, wrap='word', height=18)
@@ -813,7 +910,7 @@ class DesktopAgent:
                 speech = "I couldn't produce a safe plan. No changes have been made."
             if self.speak_enabled.get():
                 self.voice_label.set('Speaking...')
-                self.speaker.speak(speech, lambda: self.events.put(('speech_done', None)))
+                self._speak_current(speech)
             else:
                 self.voice.resume(follow_up=bool(plan.get('steps')))
                 self.voice_label.set('Waiting for plan approval...' if plan.get('steps')
@@ -867,19 +964,22 @@ class DesktopAgent:
         window = self.review_dialog
         self.review_dialog = None
         window.destroy()
-        self.speaker.stop()
+        self._invalidate_speech()
         if self.voice and self.voice.running:
             self.voice.suspend()
             self.voice_label.set('Executing approved plan...')
         self.run_approved_plan(plan)
 
     def cancel_review(self) -> None:
+        if self.pending_plan:
+            self.last_execution = initial_result(self.pending_plan, approved=False)
+            self.last_execution['ended_at'] = time.time()
         self.pending_plan = None
         window = self.review_dialog
         self.review_dialog = None
         if window and window.winfo_exists():
             window.destroy()
-        self.speaker.stop()
+        self._invalidate_speech()
         self.status.set('Plan cancelled. No desktop changes made.')
         if self.voice and self.voice.running:
             self.voice.resume(follow_up=True)
@@ -894,23 +994,18 @@ class DesktopAgent:
             self.status.set('The plan expired; please generate a new review.')
             return
         self.action_stop.clear()
+        self.execution_active = True
+        settings = self.plan_settings
         self.busy = True
         self._enable_buttons(False)
         self.status.set('Executing the reviewed actions only. STOP actions to abort.')
         # Hide only Iris's own UI; never move, resize or activate the target window.
         self.root.withdraw()
         self._show_action_stop()
-        steps = list(plan['steps'])
         def worker():
-            try:
-                count = execute(steps, stop=self.action_stop,
-                                source_size=tuple(plan['capture_size']) if plan.get('capture_size') else None,
-                                logical_size=tuple(plan['logical_size']) if plan.get('logical_size') else None,
-                                target=plan.get('target'),
-                                on_step=lambda point: self.events.put(('agent_cursor', point)))
-                self.events.put(('action_done', (count, len(steps))))
-            except Exception as exc:
-                self.events.put(('error', f'Action stopped: {type(exc).__name__}: {exc}'))
+            result = execute_reviewed(plan, stop=self.action_stop,
+                on_step=lambda point: self.events.put(('agent_cursor', point)))
+            self.events.put(('action_done', (settings, result)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _show_action_stop(self) -> None:
@@ -941,33 +1036,42 @@ class DesktopAgent:
         self.overlay.hide_cursor()
         self.status.set('Stop requested. The current input may finish; no further steps will begin.')
 
-    def _verify_actions(self) -> None:
+    def _finish_execution(self, result, *, retain=True):
+        self.execution_active = False
+        self.busy = False
+        self.last_execution = result if retain else None
+        self._enable_buttons(True)
+        self.root.deiconify()
+        label = outcome_label(result)
+        evidence = result.get('verification_evidence', '') if retain else ''
+        explanation = result.get('verification_explanation', '') if retain else ''
+        self._set_text(self.findings, '\n'.join(x for x in (label, evidence, explanation) if x))
+        self.status.set(label)
+        if retain:
+            self.memory.record_exchange(result.get('original_request', ''), label + ' ' + evidence)
+        if self.voice and self.voice.running and self.permission.active:
+            self.voice.resume(follow_up=True)
+            self.voice_label.set('Listening for follow-up...')
+
+    def _verify_actions(self, settings, outcome) -> None:
+        key, model, permission = settings
         try:
-            if not self.plan_settings:
-                raise PermissionError('No active verification permission.')
-            key, model, permission = self.plan_settings
             permission.check()
             screenshot = capture_png(mask=self.overlay.cover_boxes(), logical_size=self.logical_screen)
-        except Exception as exc:
-            self.events.put(('error', f'Post-action capture failed: {exc}'))
-            screenshot = None
+        except Exception:
+            outcome['verification'] = 'not_attempted' if not permission.active else 'verification_failure'
+            self._finish_execution(outcome, retain=permission is self.permission and permission.active)
+            return
         finally:
             self.root.deiconify()
-        if screenshot is None or not self.plan_settings:
-            return
         def worker():
             try:
                 from openai import OpenAI
-                result = ask_model([('after approved changes', screenshot, 'image/png')],
-                                   permission.wrap_client(OpenAI(api_key=key, timeout=60, max_retries=0)), model=model,
-                                   context=self.memory.context(),
-                                   question='Check the visible result of the approved changes. '
-                                            'Do not assume success without evidence.')
-                result['user_question'] = 'Post-action verification'
-                result['voice_turn'] = bool(self.voice and self.voice.running)
-                self.events.put(('guarded_result', (permission, result)))
-            except Exception as exc:
-                self.events.put(('error', f'Verification failed: {type(exc).__name__}: {exc}'))
+                verified = verify_execution(outcome, screenshot,
+                    permission.wrap_client(OpenAI(api_key=key, timeout=60, max_retries=0)), model=model)
+            except Exception:
+                verified = dict(outcome, verification='verification_failure')
+            self.events.put(('verification_done', (permission, outcome, verified)))
         threading.Thread(target=worker, daemon=True).start()
 
     def _enable_buttons(self, enabled: bool) -> None:
@@ -981,6 +1085,7 @@ class DesktopAgent:
         offering = is_edit_offer_warranted(data, explicit_goal=self.memory.graph().get('explicit_goal', ''))
         answer = (data.get('reply') or data.get('explanation')
                   or data.get('fix') or 'I cannot confirm what is wrong from this view.')
+        self.memory.record_exchange(data.get('user_question', ''), answer, observation=data.get('evidence', ''))
         if offering and data.get('voice_turn') and self.voice and self.voice.running:
             # Prepare the plan after speaking, then ask for a single yes
             # when the complete plan is on-screen for review.
@@ -995,10 +1100,12 @@ class DesktopAgent:
             speech = answer
             if self.speak_enabled.get():
                 self.voice_label.set('Speaking...')
-                self.speaker.speak(speech, lambda: self.events.put(('speech_done', None)))
+                self._speak_current(speech)
             else:
                 if self.prepare_after_speech:
-                    self.root.after(0, self.propose_plan)
+                    grant = self.permission
+                    generation = self.speech_generation
+                    self.root.after(0, lambda: self.propose_plan() if grant.active and generation == self.speech_generation else None)
                 else:
                     self.voice.resume(follow_up=True)
                     self.voice_label.set('Listening for follow-up...')
@@ -1078,19 +1185,24 @@ class DesktopAgent:
                 kind, value = self.events.get_nowait()
             except queue.Empty:
                 break
-            if kind in ('guarded_result', 'guarded_plan'):
+            if kind in ('voice_question', 'voice_status', 'voice_ended'):
+                grant, generation, value = value
+                if grant is not self.permission or not grant.active or generation != self.voice_generation:
+                    continue
+            if kind in ('guarded_result', 'guarded_plan', 'guarded_error'):
                 permission, value = value
                 if not permission.active or permission is not self.permission:
                     kind, value = 'error', 'Permission withdrawn. Discarded the completed operation.'
                 else:
-                    kind = 'result' if kind == 'guarded_result' else 'plan_ready'
+                    kind = {'guarded_result': 'result', 'guarded_plan': 'plan_ready', 'guarded_error': 'error'}[kind]
             if kind == 'watch_result':
-                permission, result = value
-                if permission is self.permission and permission.active and self.watching and not self.busy and self.review_dialog is None:
+                permission, generation, result = value
+                if permission is self.permission and generation == self.watch_generation and permission.active and self.watching and not self.busy and self.review_dialog is None:
                     self._show_result(result)
-            elif kind == 'watch_error':
-                if self.watching and not self.busy:
-                    self.status.set(str(value))
+            elif kind in ('watch_error', 'watch_status'):
+                grant, generation, message = value
+                if grant is self.permission and grant.active and generation == self.watch_generation and not self.busy:
+                    self.status.set(message)
             elif kind == 'result':
                 self._show_result(value)
                 if self.busy:
@@ -1109,6 +1221,9 @@ class DesktopAgent:
                     self.busy = False
                     self._enable_buttons(True)
             elif kind == 'watch_stopped':
+                grant, generation = value
+                if grant is not self.permission or generation != self.watch_generation:
+                    continue
                 self.watch_stop.set()
                 self.watch_button.configure(text='Watch screen')
             elif kind == 'status' and self.watching:
@@ -1135,7 +1250,7 @@ class DesktopAgent:
                 # A sign-off cannot count as approval of a pending action plan.
                 if self.review_dialog is not None:
                     self.cancel_review()
-                self.prepare_after_speech = False
+                self._invalidate_speech()
                 self.pending_offer_at = 0.0
                 self.query_text.set('')
                 if self.voice and self.voice.running:
@@ -1150,7 +1265,8 @@ class DesktopAgent:
             elif kind == 'speech_status':
                 self.status.set(str(value))
             elif kind == 'speech_done':
-                if not self.permission.active:
+                grant, generation = value
+                if grant is not self.permission or not grant.active or generation != self.speech_generation:
                     continue
                 if self.busy:
                     # Never start microphone recognition during GUI automation
@@ -1158,7 +1274,7 @@ class DesktopAgent:
                     pass
                 elif self.prepare_after_speech:
                     self.prepare_after_speech = False
-                    self.root.after(0, self.propose_plan)
+                    self.root.after(0, lambda: self.propose_plan() if grant.active and generation == self.speech_generation else None)
                 elif self.voice and self.voice.running:
                     self.voice.resume(follow_up=True)
                     self.voice_label.set('Waiting for plan approval...' if self.pending_plan
@@ -1166,20 +1282,32 @@ class DesktopAgent:
                 else:
                     self.voice_label.set('Voice off')
             elif kind == 'plan_ready':
+                self.root.deiconify()
                 self.busy = False
                 self._enable_buttons(True)
                 self.show_plan(value)
             elif kind == 'agent_cursor':
                 self.overlay.show_cursor(*value)
             elif kind == 'action_done':
+                settings, outcome = value
                 self.overlay.hide_cursor()
                 self._hide_action_stop()
-                if self.action_stop.is_set():
-                    self.status.set(f'Stopped after {value[0]} of {value[1]} actions. Checking visible state...')
+                active = settings[2].active and settings[2] is self.permission
+                if active:
+                    self.last_execution = outcome
+                if active and any(step['status'] in ('attempted', 'completed', 'failed', 'interrupted')
+                                  for step in outcome['steps']):
+                    self.status.set(outcome_label(outcome) + ' Inspecting visible result...')
+                    self.root.withdraw()
+                    self.root.after(400, lambda s=settings, o=outcome: self._verify_actions(s, o))
                 else:
-                    self.status.set(f'Completed {value[0]} of {value[1]} approved steps. Checking the result...')
-                self.root.withdraw()
-                self.root.after(400, self._verify_actions)
+                    self._finish_execution(outcome, retain=active)
+            elif kind == 'verification_done':
+                grant, original, verified = value
+                active = grant is self.permission and grant.active
+                if not active:
+                    verified = dict(original, verification='not_attempted')
+                self._finish_execution(verified, retain=active)
         if self.closed:
             return
         self._refresh_capture_mask()
@@ -1187,6 +1315,7 @@ class DesktopAgent:
 
     def close(self) -> None:
         self.closed = True
+        self._invalidate_speech()
         self.permission.revoke()
         if self.review_dialog is not None:
             self.cancel_review()

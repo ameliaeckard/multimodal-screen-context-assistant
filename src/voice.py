@@ -156,7 +156,7 @@ class VoiceListener:
                             self.on_question(question)
         except Exception as exc:
             self.stop_event.set()
-            self.on_status(f"Voice listener stopped: {type(exc).__name__}: {exc}")
+            self.on_status(f"Voice listener stopped: {type(exc).__name__}. Check microphone and Vosk model configuration.")
         finally:
             self.stop_event.set()
 
@@ -202,7 +202,7 @@ class SpeechOutput:
                     engine.stop()
                 engine.endLoop()
             except Exception as exc:
-                self.on_status(f"Speech unavailable: {type(exc).__name__}: {exc}")
+                self.on_status(f"Speech unavailable: {type(exc).__name__}. Check local speech synthesis.")
             finally:
                 on_done()
 
