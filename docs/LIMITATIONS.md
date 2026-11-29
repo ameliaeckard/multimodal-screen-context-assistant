@@ -1,0 +1,32 @@
+# Limitations and future work
+
+- Vision-language predictions are probabilistic and can hallucinate evidence,
+  miss small or transient issues, or give wrong coordinates. OCR syntax checks
+  operate on transcribed text, not the actual source file.
+- Capture is sampled, primarily single-monitor; frame deduplication can miss
+  changes. DPI and click-through overlays require real Windows verification.
+- Local speech uses Vosk phrase matching, not a robust dedicated wake detector;
+  background noise and half-duplex turns limit accuracy. Voice is optional.
+- Memory is bounded RAM-only derived context. Similarity, app identity and
+  recurrence are heuristic; missing evidence cannot establish resolution.
+  Redaction is best effort, not guaranteed secret removal. Do not capture
+  sensitive screens. Clearing memory is not deletion of previously sent data.
+- The cloud model receives opted-in images and, for recordings, optional audio
+  transcription input. Revocation checks gate subsequent calls; in-flight
+  network operations cannot be recalled. No privacy guarantee for all
+  third-party API retention.
+- Windows UI Automation supports selected accessible controls only. Some
+  applications and editors are unsupported. Blue cursor is visual, not a
+  second OS pointer. STOP cannot undo actions or interrupt a synchronous
+  accessibility call already running. Approval is necessary but not proof
+  of safety or intended outcome; use harmless tasks. The standalone MCP
+  adapter is preview-only.
+- Model compatibility, screen localization, real voice, resource cleanup,
+  post-action verification and action failure recovery require hands-on tests.
+- No authentic performance results are claimed until real experiments are run.
+  A headless GUI skip is not a passing graphical test.
+
+Future work: stronger grounding/temporal modeling, more robust evaluation,
+formal capability-bound target review, accessibility preflight and action
+verification, privacy-preserving local inference, multi-monitor and other OS
+support. These are outside the present submission scope.

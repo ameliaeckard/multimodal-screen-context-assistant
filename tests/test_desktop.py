@@ -218,7 +218,13 @@ def test_mask_is_scaled_to_screenshot_pixels():
 
 def test_popup_is_masked_as_soon_as_it_appears():
     import tkinter as tk
-    root = tk.Tk()
+    try:
+        root = tk.Tk()
+    except tk.TclError as exc:
+        message = str(exc).lower()
+        if 'no display name' in message or 'couldn\'t connect to display' in message:
+            pytest.skip('Real Tk display unavailable; run on a graphical desktop.')
+        raise
     root.withdraw()
     app = desktop.DesktopAgent(root)
     try:

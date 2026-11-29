@@ -1,0 +1,25 @@
+{
+  "note": "Illustrative schema only. Files and labels are placeholders, not collected research data. Copy into evaluation/data/ and replace with independently labeled examples.",
+  "cases": [
+    {
+      "id": "replace-with-case-id",
+      "image": "replace-with-real-screenshot.png",
+      "issue": true,
+      "application": "replace-with-application",
+      "question": "replace-with-user-question",
+      "pointer": [
+        100,
+        100
+      ],
+      "region": [
+        100,
+        100,
+        300,
+        300
+      ],
+      "history": [],
+      "prior_goal": "",
+      "expected_answer": "Replace with independently annotated rubric"
+    }
+  ]
+}

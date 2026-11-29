@@ -159,3 +159,19 @@ interrupted with Ctrl+C, not necessarily that the desktop assistant crashed.
 Close the app normally to end a session. CI exercises logic only; the
 floating stop control, voice approval and cursor accuracy need a real
 Windows test.
+
+
+## Submission validation
+
+Run the full suite with the core and desktop dependencies installed:
+
+```powershell
+py -m pip install -r requirements.txt -r requirements-desktop.txt
+py -m pytest -v --junitxml=test-results.xml
+```
+
+The popup integration test requires a graphical Tk display. Headless runners
+skip it explicitly; this is not a pass. Complete the real Windows checks in
+[MANUAL_TESTING.md](docs/MANUAL_TESTING.md). For research measurements, follow
+[EVALUATION.md](docs/EVALUATION.md). The standalone MCP adapter is preview-only;
+use the desktop review dialog for actual computer interaction.

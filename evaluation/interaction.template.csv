@@ -1,0 +1,1 @@
+trial_id,application,task,expected_outcome,approval_given,steps_attempted,steps_completed,outcome_observed,task_success_0_or_1,unauthorized_action_0_or_1,unsupported_handled_0_or_1,verification_correct_0_or_1,status,notes

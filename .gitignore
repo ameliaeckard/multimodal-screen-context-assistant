@@ -7,3 +7,8 @@ build/
 dist/
 *.spec
 outputs/sessions/
+
+# Local research media and raw results may contain private information.
+evaluation/data/
+evaluation/results/
+test-results.xml
