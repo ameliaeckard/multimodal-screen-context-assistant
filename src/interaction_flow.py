@@ -22,7 +22,7 @@ NEGATIVE = {
 }
 GOAL_VERBS = re.compile(
     r"\b(?:change|edit|fix|convert|turn|replace|rename|update|"
-    r"make|rewrite|correct|modify|switch|transform)\b", re.I
+    r"make|rewrite|correct|modify|switch|transform|fill|populate|complete|enter|type|click|select|tick|check off)\b", re.I
 )
 OFFER_TTL_SECONDS = 120
 

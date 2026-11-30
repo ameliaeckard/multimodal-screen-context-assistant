@@ -181,3 +181,53 @@ def test_typed_request_opens_review_and_repairs_form(native_window, monkeypatch)
         assert "READY: configuration is valid." in [child.window_text() for child in native_window.children()]
     finally:
         agent.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires Windows UI Automation and headed Edge")
+def test_ace_editor_patch_through_real_controls(tmp_path):
+    import os
+    from playwright.sync_api import sync_playwright
+    from pywinauto import Desktop
+    import win32api
+    import win32gui
+
+    ace = os.getenv("IRIS_TEST_ACE_JS")
+    if not ace:
+        pytest.skip("Set IRIS_TEST_ACE_JS to the ace-builds src-min-noconflict/ace.js fixture")
+    html = tmp_path / "editor.html"
+    html.write_text('<title>Iris Ace fixture</title><div id="source" style="height:400px;width:55%"></div>')
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="msedge", headless=False)
+        try:
+            page = browser.new_page()
+            page.goto(html.as_uri())
+            page.add_script_tag(path=ace)
+            original = "def calculate(a, b):\n    return a + b\n\nprint(calculate(3, 4))"
+            page.evaluate("source => ace.edit('source').setValue(source, -1)", original)
+            script = Path(__file__).resolve().parents[1] / "browser/iris-editor/editor.js"
+            page.evaluate(script.read_text())
+            window = Desktop(backend="win32").window(title_re="Iris Ace fixture.*")
+            window.wait("visible enabled", timeout=15)
+            target = {"hwnd": window.handle, "pid": window.process_id(), "title": window.window_text(),
+                      "rect": win32gui.GetWindowRect(window.handle)}
+            size = (win32api.GetSystemMetrics(0), win32api.GetSystemMetrics(1))
+
+            def repair():
+                catalog = read_control_catalog(target, size, size)
+                ids = {row["binding"]["name"]: row["id"] for row in catalog}
+                raw = {"steps": [
+                    {"kind": "replace", "control_id": ids["Find exact code"], "text": "return a + b"},
+                    {"kind": "replace", "control_id": ids["Replacement code"], "text": "return a * b"},
+                    {"kind": "click", "control_id": ids["Apply code replacement"]}]}
+                plan = resolve_catalog_plan(raw, catalog, *size)
+                reviewed = prepare_review(dict(plan, target=target, capture_size=size, logical_size=size))
+                assert reviewed["steps"], reviewed.get("uncertainty")
+                result = execute_reviewed(reviewed, stop=threading.Event())
+                assert result["completed_steps"] == 7, result["failure_reason"]
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(repair).result()
+            page.wait_for_function("ace.edit('source').getValue().includes('return a * b')")
+            assert page.evaluate("ace.edit('source').getValue()") == original.replace("a + b", "a * b")
+        finally:
+            browser.close()

@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Iris editor controls",
+  "version": "1.0.0",
+  "description": "Expose a reviewed find-and-replace control on the current Ace editor.",
+  "permissions": ["activeTab", "scripting"],
+  "action": {"default_title": "Show Iris editing controls on this tab"},
+  "background": {"service_worker": "background.js"}
+}

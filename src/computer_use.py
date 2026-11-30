@@ -46,6 +46,11 @@ unaffected content; do not replace a field unless its complete new value is know
 Do not use scroll, other key shortcuts, terminal commands, window switching, menus,
 opening new windows, navigation away, layout changes, or global input. If a correction
 requires an unsupported editor or action, return steps:[].
+For form completion, use the requested answers or relevant answers the user already supplied. Include all supported
+visible fields and choices needed for that request in one review. Ask for missing personal answers in uncertainty with steps:[];
+never invent identity, consent, preferences or factual answers. Filling a form ends before submission.
+If Iris editor controls are visible, use Find exact code and Replacement code, then Apply code replacement as one plan.
+Use an exact, unique snippet from the visible editor; preserve all other code. Never run code.
 No command shells, deleting files, sending messages, purchases, passwords, security
 changes, account changes, or irreversible actions. Prefer concise, complete plans.
 You may include as many steps as the task reasonably needs, up to 128 per reviewed plan.
@@ -54,7 +59,7 @@ If the issue is not understood or actionable safely, return steps:[]. Never clai
 to have made changes. Approval will be requested from the user separately."""
 
 
-def validate_plan(raw: dict, width: int, height: int) -> dict:
+def validate_plan(raw: dict, width: int, height: int, *, bindings=None) -> dict:
     """Reject unsupported or unbounded model steps before displaying or executing."""
     if not isinstance(raw, dict):
         raise ValueError("Action plan must be an object.")
@@ -78,7 +83,9 @@ def validate_plan(raw: dict, width: int, height: int) -> dict:
             if not isinstance(text, str) or len(text) > 1000 or not text.strip():
                 raise ValueError("Typed text must be 1 to 1000 characters.")
             if "\n" in text or "\r" in text:
-                raise ValueError("Multiline typing is not allowed.")
+                field = (bindings or {}).get(len(safe) - 2, {})
+                if field.get("type") != "Edit" or field.get("name") not in {"Find exact code", "Replacement code"}:
+                    raise ValueError("Multiline replacement requires a reviewed editor snippet field.")
             safe.append({"kind": kind, "text": text})
         elif kind == "key":
             key = normalize_shortcut(row.get("key"))
@@ -187,7 +194,7 @@ def resolve_catalog_plan(raw, catalog, width, height):
                               {"kind": "type", "text": step.get("text")}])
         else:
             steps.append(step)
-    result = validate_plan(dict(raw, steps=steps), width, height)
+    result = validate_plan(dict(raw, steps=steps), width, height, bindings=expected)
     result["catalog_bindings"] = expected
     return result
 

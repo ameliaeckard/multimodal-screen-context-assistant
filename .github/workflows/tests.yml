@@ -35,4 +35,8 @@ jobs:
         with:
           python-version: '3.11'
       - run: python -m pip install -r requirements-desktop.txt pytest playwright
+      - name: Install real Ace test fixture
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP/iris-ace" --ignore-scripts ace-builds@1.36.5
+          "IRIS_TEST_ACE_JS=$env:RUNNER_TEMP/iris-ace/node_modules/ace-builds/src-min-noconflict/ace.js" >> $env:GITHUB_ENV
       - run: python -m pytest -v tests/test_windows_demo.py

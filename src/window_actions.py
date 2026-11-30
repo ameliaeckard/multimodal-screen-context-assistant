@@ -275,7 +275,7 @@ class WindowActions:
                 except self.no_pattern as toggle_exc:
                     raise UnsupportedControl("The required button pattern is unavailable.") from toggle_exc
         name = str(info.name or "")
-        if re.search(r"\b(delete|erase|purchase|pay|send|password|reset|shutdown|uninstall)\b", name, re.I):
+        if re.search(r"\b(delete|erase|purchase|pay|send|submit|password|reset|shutdown|uninstall)\b", name, re.I):
             raise UnsupportedControl("Potentially destructive or sensitive control refused.")
         runtime_id = tuple(int(n) for n in (info.element.GetRuntimeId() or ()))
         if not runtime_id:

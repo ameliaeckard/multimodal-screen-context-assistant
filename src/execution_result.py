@@ -68,7 +68,7 @@ def execute_reviewed(plan, *, stop, on_step=None):
             result["interrupted"] = True
             return result
         size = tuple(plan["capture_size"])
-        steps = validate_plan(plan, *size)["steps"]
+        steps = validate_plan(plan, *size, bindings=plan.get("bindings"))["steps"]
         if not steps:
             raise UnsupportedControl("No executable reviewed steps.")
         bindings = plan.get("bindings", {})

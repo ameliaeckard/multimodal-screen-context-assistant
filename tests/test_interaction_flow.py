@@ -45,3 +45,10 @@ def test_follow_up_do_it_for_me_uses_saved_goal():
               "status": "no_issue", "fix": ""}
     assert is_edit_offer_warranted(report, explicit_goal="Turn addition into multiplication")
     assert not is_edit_offer_warranted(report, explicit_goal="")
+
+
+def test_direct_form_requests_do_not_require_a_detected_error_or_grant_approval():
+    from src.interaction_flow import is_edit_offer_warranted, is_explicit_approval
+    for request in ("fill it out for me", "fill in the answers", "complete this form", "populate the fields"):
+        assert is_edit_offer_warranted({"user_question": request, "status": "no_issue"})
+        assert not is_explicit_approval(request)

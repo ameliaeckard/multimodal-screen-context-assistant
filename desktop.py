@@ -1111,15 +1111,15 @@ class DesktopAgent:
                           "on screen. Would you like me to edit this? Say yes to approve, "
                           "or no to cancel.")
             else:
-                speech = "I couldn't produce a safe plan. No changes have been made."
+                speech = plan.get('uncertainty') or "I couldn't prepare a complete plan. You can revise the request."
             if self.speak_enabled.get():
                 self.voice.suspend()
                 self.voice_label.set('Speaking...')
                 self._speak_current(speech)
             else:
-                self.voice.resume(follow_up=bool(plan.get('steps')))
+                self.voice.resume(follow_up=True)
                 self.voice_label.set('Waiting for plan approval...' if plan.get('steps')
-                                     else 'Listening for Iris...')
+                                     else 'Listening for clarification...')
 
     def _handle_review_response(self, utterance: str) -> bool:
         """The only voice route to execute a plan is through a visible review."""
@@ -1133,6 +1133,9 @@ class DesktopAgent:
             return True
         if is_negative(utterance):
             self.cancel_review()
+            return True
+        if self.pending_plan is None:
+            self.revise_review(utterance)
             return True
         if (re.search(r"(?i)\b(?:actually|also|instead|change|remove|add|revise|modify)\b", utterance)
                 and not normalized_phrase(utterance).startswith("yes ")):

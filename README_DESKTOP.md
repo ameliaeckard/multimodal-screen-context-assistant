@@ -58,3 +58,15 @@ Use the [manual testing protocol](docs/MANUAL_TESTING.md) for voice, DPI, STOP a
 On Windows, keep the intended tab visible on the primary display. Point at the field and ask for the complete replacement value. On Chromium windows Iris looks inside the accessible page document and gives writable fields priority when a page has many buttons. The address bar belongs to the browser interface and is excluded. A canvas editor, protected field, or partially visible code buffer may have no supported whole-field replacement. The local browser fixture in the demo section helps distinguish a page-specific limitation from a setup problem.
 
 When investigating a visible problem, Iris can also list up to three other issues affecting the same task, with evidence and likely impact. These findings appear in the results panel. Ask for a particular correction to include it in a reviewed edit.
+
+### Online Python and other Ace editors
+
+For a code edit in your existing Chrome or Edge tab, enable the optional **Iris editor controls** extension. Open the browser's extensions page, enable Developer mode, choose **Load unpacked**, and select the repository's `browser/iris-editor` folder. The extension requests access to the active tab when you click its toolbar icon and has no network or storage permissions.
+
+1. Open Online Python, leave the relevant source visible, and click **Iris editor controls** in the browser's extensions menu. Two text fields and an **Apply code replacement** button appear on the page. The toolbar click enables access for that page visit.
+2. Tell Iris what to change, for example “Change the addition in calculate to multiplication.” Review both snippet values and the final Apply click. Approve the group when all three match your intent.
+3. The page control checks the original editor session and buffer, replaces one unique match and reads back the complete source. An ambiguous snippet or an intervening edit leaves the source alone. Close and reopen the controls after an external edit. This works with one writable top-level Ace editor; other editor engines need their own support.
+
+### Filling a form
+
+Ask “Fill it out for me” and give Iris the answers it needs, for example “Workshop: computer vision. Attendance: in person.” Standard visible text fields, checkboxes and radio choices can appear together in the review. When information is missing, respond in the review's revision field or by voice, then approve the updated proposal. Review and submit the form yourself. For a long or multipage form, inspect the next visible section separately.
