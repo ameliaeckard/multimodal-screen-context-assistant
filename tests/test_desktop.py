@@ -244,3 +244,28 @@ def test_secondary_findings_require_evidence_and_impact():
     report = parse_response(json.dumps({"related_issues": [None, {}, *rows, *rows]}))
     assert report["related_issues"] == rows
     assert parse_response("{}")["related_issues"] == []
+
+
+def test_hotkey_registration_uses_special_enter_key(monkeypatch):
+    from threading import Event
+    registered={}
+    class Listener:
+        def __init__(self, hotkeys):
+            registered.update(hotkeys)
+            self.alive=False
+        def start(self):
+            self.alive=True
+        def is_alive(self):
+            return self.alive
+    monkeypatch.setitem(sys.modules,"pynput",SimpleNamespace(keyboard=SimpleNamespace(GlobalHotKeys=Listener)))
+    agent=desktop.DesktopAgent.__new__(desktop.DesktopAgent)
+    agent.listener=None
+    agent.stop=Event()
+    agent.approve=Event()
+    agent.status=SimpleNamespace(set=lambda msg:pytest.fail(msg))
+    assert agent.ensure_hotkeys()
+    assert set(registered)=={"<ctrl>+<alt>+<shift>+s","<ctrl>+<alt>+<shift>+<enter>"}
+    registered["<ctrl>+<alt>+<shift>+<enter>"]()
+    assert agent.approve.is_set()
+    registered["<ctrl>+<alt>+<shift>+s"]()
+    assert agent.stop.is_set()

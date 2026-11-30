@@ -20,6 +20,9 @@ import tkinter as tk
 from tkinter import filedialog, scrolledtext, ttk
 from typing import Any
 
+from src.agent import client_from_key
+from src.computer_use import InputBackend, capture_screen, model_action, run_agent
+from src.desktop_overlay import DesktopOverlay
 from src.context_memory import SessionMemory
 from src.voice import VoiceListener, SpeechOutput
 from src.visual_focus import focused_capture
@@ -209,12 +212,6 @@ def analyze_video(video_path: Path, client: Any, *, model: str = DEFAULT_MODEL,
         return result
 
 
-
-from src.agent import client_from_key
-from src.computer_use import InputBackend, capture_screen, model_action, run_agent
-from src.desktop_overlay import DesktopOverlay
-
-
 class DesktopAgent:
     """Tk interface for watch mode, recording context and bounded computer use."""
     def __init__(self, root):
@@ -345,7 +342,11 @@ class DesktopAgent:
                 hide=lambda: self.call_ui(self.overlay.hide_cursor), gui=pyautogui)
             if self.stop.wait(2):
                 return
-            result = run_agent(goal, lambda: capture_screen(pyautogui),
+            backend.arm_pointer()
+            def capture():
+                backend.check()
+                return capture_screen(pyautogui)
+            result = run_agent(goal, capture,
                 lambda frame, history, correction: model_action(client, model, goal, frame, history, context, self.recording, correction),
                 backend, self.confirm, self.stop)
             self.events.put(("result", result))
@@ -370,7 +371,7 @@ class DesktopAgent:
         if not settings:
             return
         client, model = settings
-        context = self.memory.context(question) + "\n" + self.transcript
+        context = "" if watch else self.memory.context(question) + "\n" + self.transcript
         def work():
             import pyautogui
             if self.stop.wait(.35 if watch else 1.5):
@@ -379,13 +380,13 @@ class DesktopAgent:
             if watch and difference_score(self.previous, frame.png) < .6 and time.monotonic() - self.last_check < RECHECK_UNCHANGED_SECONDS:
                 return
             self.previous, self.last_check = frame.png, time.monotonic()
-            frames = [*self.recording, ("current screen", frame.png, "image/png")]
+            frames = [("current screen", frame.png, "image/png")] if watch else [*self.recording, ("current screen", frame.png, "image/png")]
             pointer = tuple(pyautogui.position())
             if question and 0 <= pointer[0] < frame.logical_width and 0 <= pointer[1] < frame.logical_height:
                 crop, _ = focused_capture(frame.png, pointer, (frame.logical_width, frame.logical_height))
                 frames.append(("cursor-focused region", crop, "image/png"))
             report = ask_model(frames, client, model=model, question=question, context=context,
-                audio_transcript=self.transcript, pointer=pointer if question else None)
+                audio_transcript="" if watch else self.transcript, pointer=pointer if question else None)
             if not self.stop.is_set():
                 self.events.put(("observation", (report, watch, question)))
         self.last_attempt = time.monotonic()
