@@ -86,6 +86,7 @@ def test_browser_form_repair(channel):
             page = browser.new_page(viewport={"width": 800, "height": 600})
             page.goto((Path(__file__).resolve().parents[1] / "tools/demo_form.html").as_uri())
             page.locator("#bad-directory").click()
+            page.locator("#project").fill("")
             page.locator("#directory").scroll_into_view_if_needed()
             assert "Invalid output directory" in page.locator("#state").inner_text()
             title = "Iris form test " + uuid.uuid4().hex
@@ -102,15 +103,20 @@ def test_browser_form_repair(channel):
                 catalog = read_control_catalog(target, size, size)
                 field, = [row for row in catalog if row["binding"]["type"] == "Edit"
                           and row["binding"]["name"].startswith("Output directory")]
-                plan = resolve_catalog_plan({"steps": [{"kind": "replace", "control_id": field["id"],
-                                                         "text": "demo:/output"}]}, catalog, *size)
+                project, = [row for row in catalog if row["binding"]["type"] == "Edit"
+                            and row["binding"]["name"].startswith("Project name")]
+                raw = {"steps": [{"kind": "click", "control_id": project["id"]},
+                                 {"kind": "type", "text": "Form regression"},
+                                 {"kind": "replace", "control_id": field["id"], "text": "demo:/output"}]}
+                plan = resolve_catalog_plan(raw, catalog, *size)
                 reviewed = prepare_review(dict(plan, target=target, capture_size=size, logical_size=size))
                 assert reviewed["steps"], reviewed.get("uncertainty")
                 outcome = execute_reviewed(reviewed, stop=threading.Event())
-                assert outcome["completed_steps"] == 3, outcome["failure_reason"]
+                assert outcome["completed_steps"] == 6, outcome["failure_reason"]
 
             with ThreadPoolExecutor(max_workers=1) as pool:
                 pool.submit(repair).result()
+            assert page.locator("#project").input_value() == "Form regression"
             assert page.locator("#directory").input_value() == "demo:/output"
             assert page.locator("#state").inner_text() == "READY: configuration is valid."
         finally:
@@ -216,8 +222,10 @@ def test_ace_editor_patch_through_real_controls(tmp_path):
                 catalog = read_control_catalog(target, size, size)
                 ids = {row["binding"]["name"]: row["id"] for row in catalog}
                 raw = {"steps": [
-                    {"kind": "replace", "control_id": ids["Find exact code"], "text": "return a + b"},
-                    {"kind": "replace", "control_id": ids["Replacement code"], "text": "return a * b"},
+                    {"kind": "click", "control_id": ids["Find exact code"]},
+                    {"kind": "type", "text": "def calculate(a, b):\n    return a + b"},
+                    {"kind": "type", "control_id": ids["Replacement code"],
+                     "text": "def calculate(a, b):\n    return a * b"},
                     {"kind": "click", "control_id": ids["Apply code replacement"]}]}
                 plan = resolve_catalog_plan(raw, catalog, *size)
                 reviewed = prepare_review(dict(plan, target=target, capture_size=size, logical_size=size))

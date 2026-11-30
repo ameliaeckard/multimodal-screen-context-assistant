@@ -1070,7 +1070,9 @@ class DesktopAgent:
         container.pack(fill='both', expand=True)
         ttk.Label(container, text='Review what Iris will do before approving',
                   style='App.TLabel', font=('Segoe UI', 12, 'bold')).pack(anchor='w')
-        details = plan.get('summary', '') + '\n\nExpected outcome: ' + plan.get('expected_outcome', '') + '\n\n'
+        details = plan.get('summary', '') + '\n\n'
+        if plan.get('expected_outcome'):
+            details += 'Expected outcome: ' + plan['expected_outcome'] + '\n\n'
         if plan.get('target'):
             details += 'Target window: ' + plan['target']['title'] + '\n\n'
         if plan.get('uncertainty'):

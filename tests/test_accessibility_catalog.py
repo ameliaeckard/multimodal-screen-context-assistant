@@ -187,3 +187,20 @@ def test_cold_web_window_waits_for_page_and_prioritizes_its_fields(monkeypatch):
     window.info_class = lambda hwnd: SimpleNamespace(descendants=descendants)
     monkeypatch.setattr("src.window_actions.time.sleep", lambda delay: None)
     assert list(window._target_elements()) == ["Edit", "Button"]
+
+
+def test_shorthand_cannot_replace_nonempty_or_retarget_to_another_field():
+    field = {"id": "c1", "x": 50, "y": 30, "binding": binding()}
+    other = dict(field, id="c2", binding=binding(runtime=(2,)))
+    click = {"kind": "click", "control_id": "c1"}
+    for text in [{"kind": "type", "text": "answer"},
+                 {"kind": "type", "control_id": "c2", "text": "answer"}]:
+        with pytest.raises(ValueError):
+            cu.resolve_catalog_plan({"steps": [click, text]}, [field, other], 100, 100)
+
+
+def test_multiline_wrong_field_explains_how_to_expose_editor_controls():
+    field = {"id": "c1", "x": 50, "y": 30, "binding": binding()}
+    raw = {"steps": [{"kind": "replace", "control_id": "c1", "text": "line one\nline two"}]}
+    with pytest.raises(ValueError, match="open Iris editor controls"):
+        cu.resolve_catalog_plan(raw, [field], 100, 100)

@@ -294,7 +294,9 @@ class WindowActions:
         edit_state = {}
         if kind == "Edit":
             current = interface.CurrentValue
-            edit_state["value_digest"] = hashlib.sha256((current or "").encode("utf-8")).hexdigest()
+            if not isinstance(current, str):
+                raise UnsupportedControl("The provider did not expose the current field value.")
+            edit_state["value_digest"] = hashlib.sha256(current.encode("utf-8")).hexdigest()
         return {**edit_state, "runtime_id": runtime_id, "handle": int(info.handle or 0),
                 "process_id": int(info.process_id), "automation_id": str(info.automation_id or ""),
                 "type": kind, "name": name[:160], "parents": tuple(parents),
@@ -381,7 +383,9 @@ class WindowActions:
         # Browser renderers can acknowledge a write before the accessibility
         # tree publishes its new value. Poll this interface; never repeat the write.
         deadline = time.monotonic() + 2.0
-        while value.CurrentValue != text:
+        # The browser DOM uses LF; Windows providers can expose the same line breaks as CRLF.
+        expected_text = text.replace("\r\n", "\n")
+        while (value.CurrentValue or "").replace("\r\n", "\n") != expected_text:
             if time.monotonic() >= deadline:
                 raise UnsupportedControl("Field write attempted. The provider did not confirm the new value.")
             time.sleep(0.05)

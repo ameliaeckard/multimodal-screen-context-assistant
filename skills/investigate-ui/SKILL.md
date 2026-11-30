@@ -12,4 +12,4 @@ description: Investigate a problem pointed out by the user or detected on screen
 5. Do not execute actions until the runtime obtains explicit approval of the complete plan.
 6. Re-check the screen after approved steps; stop if the UI changed in unexpected ways.
 
-7. Keep the approved target window in place. Use direct accessibility actions only, not global mouse or keyboard input. For an editable field, propose click, ctrl+a, and the complete replacement value only when the full value is known. If a control cannot be operated safely, stop rather than switching applications.
+7. Keep the approved target window in place. Use direct accessibility actions only, not global mouse or keyboard input. For an editable field, identify the exact field and provide its complete intended value using the active planner format. If a control cannot be operated safely, stop rather than switching applications.
