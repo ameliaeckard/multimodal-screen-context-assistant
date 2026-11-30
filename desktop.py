@@ -89,7 +89,8 @@ screen_text (verbatim visible text), code (Python code if fully legible, else ''
 evidence (specific observed text or screen state, including time when video),
 explanation (a concise diagnosis, if supported), reply (short, direct answer to the current user question or ''), fix (one concrete next step, or ''),
 uncertainty (relevant limitations), observations (array of {time, description} for video), task (brief inferred user goal or ''), application (visible application or ''), region ([left,top,right,bottom] in 0..1000 coordinates, or null).
-Do not claim to have executed code. No Markdown outside JSON."""
+Describe the observed issue and proposed correction. The desktop manages planning and approval.
+Do not promise to prepare, execute, or verify actions in the conversational reply. No Markdown outside JSON."""
 
 
 def parse_response(raw: str) -> dict[str, Any]:
@@ -519,12 +520,22 @@ class DesktopAgent:
                 self.voice_label.set('Listening for follow-up...' if follow_up else 'Listening for wake phrase...')
         resume()
 
+    def _abandon_read_operation(self):
+        if self.execution_active or not self.busy:
+            return
+        self.current_operation = None
+        self.busy = False
+        self.plan_settings = None
+        self._enable_buttons(True)
+        self.root.deiconify()
+
     def clear_session(self):
         # Rotate the grant: all queued results from the previous session are stale.
         self.permission.revoke()
         if self.consent.get():
             self.permission = CapturePermission()
         self.stop_watching()
+        self._abandon_read_operation()
         self._invalidate_speech()
         self.voice_generation += 1
         self.pending_offer_at = 0.0
@@ -553,20 +564,20 @@ class DesktopAgent:
             if not self.permission.active:
                 self.permission = CapturePermission()
             return
-        if not self.consent.get():
-            self.permission.revoke()
-            self._invalidate_speech()
-            self.voice_generation += 1
-            self.pending_offer_at = 0.0
-            self.memory.cancel_pending_goal()
-            if self.review_dialog is not None:
-                self.cancel_review()
-            self.action_stop.set()
-            if self.voice:
-                self.voice.stop()
-                self.voice_button.configure(text='Voice: off')
-            self.speaker.stop()
-            self.voice_label.set('Voice off')
+        self.permission.revoke()
+        self._abandon_read_operation()
+        self._invalidate_speech()
+        self.voice_generation += 1
+        self.pending_offer_at = 0.0
+        self.memory.cancel_pending_goal()
+        if self.review_dialog is not None:
+            self.cancel_review()
+        self.action_stop.set()
+        if self.voice:
+            self.voice.stop()
+            self.voice_button.configure(text='Voice: off')
+        self.speaker.stop()
+        self.voice_label.set('Voice off')
         if self.watching or getattr(self, 'watch_requested', False):
             self.stop_watching()
         self.overlay.dismiss()
@@ -786,7 +797,6 @@ class DesktopAgent:
         self.memory.note_user_goal(question)
         if self.voice and self.voice.running:
             self.voice.suspend()
-        if self.voice and self.voice.running:
             self.voice_label.set('Thinking...')
         self._refresh_capture_mask()
         screen_size = (self.root.winfo_screenwidth(), self.root.winfo_screenheight())

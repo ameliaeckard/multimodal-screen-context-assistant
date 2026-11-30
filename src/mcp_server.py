@@ -1,8 +1,4 @@
-"""Optional local MCP stdio server with GUI approval for every action batch.
-
-No application integrations. There are no unguarded click/type MCP tools. The
-server cannot access the main desktop window's private session memory.
-"""
+"""Preview validated plans over MCP. Only the native desktop can execute a reviewed plan."""
 from __future__ import annotations
 
 import json
@@ -43,23 +39,8 @@ def _take_plan(token: str) -> dict:
     return entry[0]
 
 
-def local_approval(plan: dict) -> bool:
-    """Modal decision on the physical desktop, not controlled by the MCP client."""
-    import tkinter as tk
-    from tkinter import messagebox
-    root = tk.Tk()
-    root.withdraw()
-    try:
-        description = plan["summary"] + "\n\n" + "\n".join(
-            f"{i}. {describe_step(s)}" for i,s in enumerate(plan["steps"],1))
-        description += "\n\nApprove this entire batch of targeted accessibility actions?"
-        return bool(messagebox.askyesno("Local MCP action approval",description,parent=root))
-    finally:
-        root.destroy()
-
-
-def execute_staged_plan(token: str, *, approver=local_approval) -> dict:
-    """The reference cannot be replayed, and a human approves every batch."""
+def execute_staged_plan(token: str) -> dict:
+    """Consume a preview reference without granting execution authority."""
     plan = _take_plan(token)
     # Coordinates alone do not establish the reviewed target. Fail closed.
     return {"approved": False, "steps_executed": 0, "expected_steps": len(plan["steps"]),

@@ -10,6 +10,7 @@ import hashlib
 import os
 import re
 import sys
+import time
 
 SUPPORTED_TYPES = {"Edit", "Button", "CheckBox", "RadioButton", "ListItem", "DataItem"}
 
@@ -226,7 +227,7 @@ class WindowActions:
             raise UnsupportedControl("The reviewed control is no longer available.")
 
     def fingerprint(self, control):
-        """Read UIA identity and required pattern, not the editable field value."""
+        """Bind UIA identity, the required pattern and a local edit-value digest."""
         info = control.element_info
         kind = info.control_type
         patterns = {"Edit": "value", "CheckBox": "toggle",
@@ -243,7 +244,7 @@ class WindowActions:
             if kind == "Edit":
                 # Older providers may offer a writable MSAA text role through UIA.
                 # Never try another writer after an attempted edit.
-                self.edit_interface(control, "legacy")
+                interface = self.edit_interface(control, "legacy")
                 pattern = "legacy"
             elif kind != "Button":
                 raise UnsupportedControl("The required accessibility pattern is unavailable.") from exc
@@ -273,7 +274,7 @@ class WindowActions:
             parent = parent.parent
         edit_state = {}
         if kind == "Edit":
-            current = self.edit_interface(control, pattern).CurrentValue
+            current = interface.CurrentValue
             edit_state["value_digest"] = hashlib.sha256((current or "").encode("utf-8")).hexdigest()
         return {**edit_state, "runtime_id": runtime_id, "handle": int(info.handle or 0),
                 "process_id": int(info.process_id), "automation_id": str(info.automation_id or ""),
@@ -356,10 +357,16 @@ class WindowActions:
         self._check_control(self.selected)
         require_same_control(self.selected_binding, self.fingerprint(self.selected))
         value = self.edit_interface(self.selected, self.selected_binding["pattern"])
-        value.SetValue(text)
-        if value.CurrentValue != text:
-            raise RuntimeError("The application did not confirm the requested field value.")
         self.replace_all = False
+        value.SetValue(text)
+        # Browser renderers can acknowledge a write before the accessibility
+        # tree publishes its new value. Poll this interface; never repeat the write.
+        deadline = time.monotonic() + 2.0
+        while value.CurrentValue != text:
+            if time.monotonic() >= deadline:
+                raise UnsupportedControl("Field write attempted. The provider did not confirm the new value.")
+            time.sleep(0.05)
+            self._check_control(self.selected)
 
 
 @contextmanager

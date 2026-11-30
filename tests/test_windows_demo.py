@@ -72,7 +72,7 @@ def test_native_directory_repair(native_window):
 def test_browser_form_repair():
     """Browser automation supplies the fixture and an independent DOM assertion only."""
     import uuid
-    from playwright.sync_api import sync_playwright
+    sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
     import win32api
     import win32gui
     import win32process

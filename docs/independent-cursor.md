@@ -10,7 +10,7 @@ A provider call already in progress may finish before STOP takes effect.
 
 Supported: accessible buttons, checkboxes, radio buttons and selection items
 that expose their corresponding UI Automation patterns, and writable Edit
-controls exposing ValuePattern. A field edit is click, ctrl+a (semantic
+controls exposing ValuePattern or a writable legacy accessible text role. A field edit is click, ctrl+a (semantic
 whole-field selection), type (complete replacement value). Unsupported
 controls, shortcuts, scrolling, and unbound targets stop without a global
 input fallback. A supported button can still change the application's own
@@ -24,8 +24,7 @@ move your mouse independently, and verify the exact text changed without
 Iris moving the pointer. Cancel another plan and verify no edit. Move or
 resize the target between review and approval; execution must stop. Try an
 unsupported control; it must stop rather than moving your mouse. Repeat on
-a DPI-scaled screen. This document describes intended behavior, not a claim
-that Windows integration tests have been run.
+a DPI-scaled screen. Hosted Windows coverage and remaining physical checks are tracked in FINAL_STATUS.md.
 
 
 Release preflight binds each click to its currently exposed UI Automation

@@ -142,3 +142,29 @@ def test_replacements_expand_before_binding_and_reject_wrong_control():
     raw["steps"][0]["control_id"] = "c2"
     with pytest.raises(ValueError, match="editable"):
         cu.resolve_catalog_plan(raw, [field, button], 100, 100)
+
+
+def test_delayed_provider_readback_never_repeats_write(monkeypatch):
+    class AsyncValue:
+        def __init__(self):
+            self.writes = []
+            self.values = iter(["prior", "prior", "new"])
+
+        def SetValue(self, text):
+            self.writes.append(text)
+
+        @property
+        def CurrentValue(self):
+            return next(self.values)
+
+    backend = WindowActions.__new__(WindowActions)
+    backend.selected = object()
+    backend.selected_binding = {"pattern": "value"}
+    backend.replace_all = True
+    value = AsyncValue()
+    backend._check_control = lambda control: None
+    backend.fingerprint = lambda control: backend.selected_binding
+    backend.edit_interface = lambda control, pattern: value
+    monkeypatch.setattr("src.window_actions.time.sleep", lambda seconds: None)
+    backend.type("new")
+    assert value.writes == ["new"] and not backend.replace_all

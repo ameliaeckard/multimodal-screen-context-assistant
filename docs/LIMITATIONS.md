@@ -27,8 +27,7 @@
   A headless GUI skip is not a passing graphical test.
 
 Future work: stronger grounding/temporal modeling, more robust evaluation,
-formal capability-bound target review, accessibility preflight and action
-verification, privacy-preserving local inference, multi-monitor and other OS
+broader provider coverage, privacy-preserving local inference, multi-monitor and other OS
 support. These are outside the present submission scope.
 
 
@@ -65,3 +64,5 @@ windows or outside the primary display cannot establish a grounded target.
 Synthetic coordinate tests do not establish physical highlight accuracy.
 
 Accessibility repair: desktop planning now receives a bounded read-only inventory of compatible controls within the reviewed window. Model selections must reference listed control IDs; exact fingerprints are checked at preflight and execution. DPI awareness is requested before Tk startup on Windows. Physical Windows provider compatibility and the controlled native form still require hands-on verification. No global-input fallback was added.
+
+Hosted Windows tests exercise the synthetic native form, browser form and Tk review path. Run results are tracked per commit. Local audio devices, monitor configurations and live model performance still require physical trials.

@@ -44,7 +44,8 @@ flowchart TD
 | src/context_memory.py | Bounded derived events, task inference, goal and recurrence |
 | src/voice.py | Vosk recognition, wake phrase, half-duplex speech |
 | src/interaction_flow.py | Offer and explicit approval parsing |
-| src/computer_use.py | Model plans, structural validation and bounded execution |
+| src/computer_use.py | Model proposals, catalog ID resolution and structural validation |
+| src/execution_result.py | Preflight, reviewed execution and outcome verification |
 | src/window_actions.py | Target window checks and direct accessibility patterns |
 | src/capture_permission.py | Revocable per-grant API access |
 | src/mcp_server.py | Standalone preview only |

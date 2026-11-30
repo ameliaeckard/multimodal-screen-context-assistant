@@ -29,6 +29,8 @@ def prepare_review(plan):
                     editing = i+1 < len(steps) and steps[i+1]["kind"] == "key"
                     if editing != (binding["type"] == "Edit"):
                         raise UnsupportedControl("Text replacement must target a writable Edit control.")
+                    if editing and binding in plan["bindings"].values():
+                        raise UnsupportedControl("Combine repeated edits to one field into its final replacement.")
                     plan["bindings"][i] = binding
     except Exception as exc:
         plan["steps"] = []
