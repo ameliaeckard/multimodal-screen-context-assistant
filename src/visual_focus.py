@@ -46,3 +46,16 @@ def focused_capture(png: bytes, pointer: tuple[int, int],
         buff = BytesIO()
         cropped.save(buff, format="PNG")
         return buff.getvalue(), normalized_region(rect, source.size)
+
+
+def external_pointer(pointer: tuple[int, int], logical_size: tuple[int, int],
+                     excluded_boxes=()) -> tuple[int, int] | None:
+    """Only ground a question to the captured desktop, not Iris's own widgets."""
+    x, y = pointer
+    width, height = logical_size
+    if not (0 <= x < width and 0 <= y < height):
+        return None
+    if any(left <= x < right and top <= y < bottom
+           for left, top, right, bottom in excluded_boxes):
+        return None
+    return pointer

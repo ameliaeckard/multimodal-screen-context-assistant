@@ -23,6 +23,9 @@ py desktop.py
 2. Click **Reproduce directory error** manually, leaving the visible
    validation message on screen. Watch for Iris's issue bubble and highlight.
 3. Point at the output field and ask, "Iris, what is wrong with this field?"
+   For text, type the question in Iris, move the pointer to the output field
+   without clicking, then press Enter. Clicking Iris's own button yields
+   full-screen analysis rather than a misleading crop of Iris.
    Ask a follow-up ("Why did you suggest that?"). Check the answer against the
    actual form rule. Say "Thank you, that's all" to end the conversation.
 4. Correct the field manually to demo:/output. Allow a clean observation.

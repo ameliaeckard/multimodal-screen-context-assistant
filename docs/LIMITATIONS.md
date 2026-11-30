@@ -56,3 +56,10 @@ support. These are outside the present submission scope.
   requirements. Report controlled and generalization outcomes separately.
 - Reproducibility tools and synthetic fixtures are not a collected dataset,
   and do not establish model accuracy, latency, cost or task success.
+
+Presentation refinement: scrolling is unsupported; macOS read-only startup,
+permissions, voice and capture are unverified on actual hardware. The watcher
+pauses across foreground questions/reviews, speech and active follow-up
+windows; explicit stop/revocation cancels restart. A cursor over Iris's own
+windows or outside the primary display cannot establish a grounded target.
+Synthetic coordinate tests do not establish physical highlight accuracy.

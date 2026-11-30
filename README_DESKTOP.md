@@ -22,9 +22,12 @@ require integrations with the programs visible on the screen.
 1. Click **Watch screen** and reproduce a visible warning or failed operation.
    A notification bubble should appear on the side. If the model returns a valid
    normalized `region` rectangle, a transparent orange border highlights it.
-2. Move your mouse over a suspicious element, type a question into the small
-   field, and click **Ask at cursor**. It sends the screenshot, cursor position,
-   and a few relevant session events to the model. Watching pauses for questions.
+2. Type a question into the small field, move the pointer over the suspicious
+   external element without clicking, then press **Enter**. Voice questions
+   can also use the pointer. The screenshot and optional cursor crop plus
+   relevant session events go to the model. Clicking Iris's own button or
+   pointing outside the primary display falls back to full-screen analysis.
+   Watching pauses for questions.
 3. Click **Memory** to inspect the inferred task and bounded event summaries,
    or **Clear all session memory** to discard them. Memory is in RAM only.
 4. On an issue bubble, click **Investigate** to ask the model for a proposed

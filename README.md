@@ -109,3 +109,7 @@ Research data: follow [evaluation/DATASET.md](evaluation/DATASET.md).
 Generate figures only from measured results with `py -m evaluation.report --help`.
 The current status and mandatory remaining verification are in
 [docs/FINAL_STATUS.md](docs/FINAL_STATUS.md).
+
+## Final presentation and evaluation handoff
+
+See [slide alignment](docs/PRESENTATION_ALIGNMENT.md), [final status](docs/FINAL_STATUS.md), [manual testing](docs/MANUAL_TESTING.md), and [recording modality ablation](docs/EVALUATION.md#g-recording-modality-ablation). Windows is the target desktop demo; macOS read-only compatibility is unverified. Use exact CI results and real observed research measurements, not placeholder results.

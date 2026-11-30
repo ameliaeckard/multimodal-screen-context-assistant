@@ -112,3 +112,40 @@ before submission.
 No credentials, repo permission changes, paid API calls or Git-history
 rewrites were authorized or performed. No automatic undo or unapproved
 action retry is introduced.
+
+
+## Presentation-alignment refinement (Nov 29–30, 2026)
+
+Starting exact commit 8767064931be0c1e6e3494a304c33cd8a420bff6:
+[CI 127 passed, 1 skipped](https://github.com/ameliaeckard/multimodal-screen-context-assistant/actions/runs/46232874227).
+The first refinement commit 6ccbb9eec3dec7d856f4773b7f1f5a6159039bad:
+[CI 133 passed, 1 skipped](https://github.com/ameliaeckard/multimodal-screen-context-assistant/actions/runs/46329722884).
+The second refinement commit 0aa0d09a0950ffe44adc0b15e10fab915e075b0d:
+[CI 137 passed, 1 skipped](https://github.com/ameliaeckard/multimodal-screen-context-assistant/actions/runs/46329882905).
+All three runs had zero failures. The third refinement commit adds external
+pointer validation, keyboard question submission, coordinate regression
+tests and release documentation. Check the exact final CI run before
+replacing the counts above; its results were not available at commit creation.
+
+Changes from the starting commit:
+- Recording modality ablation with independent input bundles, guarded API
+  budget, dry-run, provenance, detection metrics and annotation schema.
+- Recording prompt hardening treats recorded text and speech as evidence.
+- Watcher preserves explicit user intent across cursor questions, reviews,
+  execution and voice follow-ups; consent withdrawal and manual stop cancel
+  restart; terminal failures stop instead of looping.
+- Cursor question errors use operation/grant guards and sanitized messages.
+- Non-Windows action proposals fail closed; macOS read-only setup documented.
+- Keyboard submission while pointing and rejection of pointer grounding
+  over Iris's own windows; synthetic 100/125/150% scaling checks.
+- Ctrl+C uses regular desktop cleanup.
+- See docs/PRESENTATION_ALIGNMENT.md for the slide-by-slide map.
+
+No scrolling implementation was added: existing four step kinds remain
+click, type, key and wait. No unrestricted fallback was introduced. Hardware
+verification, real Windows UIA and speech tests, macOS startup, recording
+FFmpeg execution and genuine annotated research data/results remain pending.
+This refinement used repository API source access and GitHub Actions because
+local git could not resolve github.com. No paid API calls, private media,
+or physical device tests were performed. Academic submission is conditional,
+not verified. Rehearse all five scenarios and run P01–P06 in MANUAL_TESTING.md.

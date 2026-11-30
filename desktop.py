@@ -21,7 +21,7 @@ from src.context_memory import SessionMemory
 from src.capture_permission import CapturePermission
 from src.desktop_overlay import DesktopOverlay
 from src.voice import VoiceListener, SpeechOutput
-from src.visual_focus import focused_capture
+from src.visual_focus import focused_capture, external_pointer
 from src.computer_use import request_plan, describe_step
 from src.execution_result import prepare_review, initial_result, execute_reviewed, verify_execution, outcome_label
 from src.api_recovery import classify_failure
@@ -362,13 +362,17 @@ class DesktopAgent:
         self.video_button.pack(side='left', padx=(9, 0))
         query_row = ttk.Frame(frame, style='App.TFrame')
         query_row.pack(fill='x', pady=(2, 8))
-        ttk.Entry(query_row, textvariable=self.query_text, width=29).pack(side='left', fill='x', expand=True)
+        query_entry = ttk.Entry(query_row, textvariable=self.query_text, width=29)
+        query_entry.pack(side='left', fill='x', expand=True)
+        query_entry.bind('<Return>', lambda event: self.ask_at_cursor())
         self.ask_button = ttk.Button(query_row, text='Ask at cursor', command=self.ask_at_cursor, style='App.TButton')
         self.ask_button.pack(side='left', padx=(6, 0))
         self.voice_button = ttk.Button(query_row, text='Voice: off', command=self.toggle_voice, style='App.TButton')
         self.voice_button.pack(side='left', padx=(6, 0))
         ttk.Checkbutton(frame, text='Speak Iris replies aloud', variable=self.speak_enabled,
                         style='App.TCheckbutton').pack(anchor='w', pady=(0, 3))
+        ttk.Label(frame, text='Type a question, point at the target, then press Enter (or ask by voice).',
+                  style='App.TLabel', wraplength=670).pack(anchor='w', pady=(0, 4))
         voice_row = ttk.Frame(frame, style='App.TFrame')
         voice_row.pack(fill='x', pady=(0, 8))
         ttk.Label(voice_row, textvariable=self.voice_label, style='App.TLabel').pack(side='left')
@@ -752,18 +756,21 @@ class DesktopAgent:
             self.voice.suspend()
         if self.voice and self.voice.running:
             self.voice_label.set('Thinking...')
-        cursor = (self.root.winfo_pointerx(), self.root.winfo_pointery())
+        self._refresh_capture_mask()
         screen_size = (self.root.winfo_screenwidth(), self.root.winfo_screenheight())
+        cursor = external_pointer((self.root.winfo_pointerx(), self.root.winfo_pointery()),
+                                  screen_size, self.mask_box or ())
         self.busy = True
         self._enable_buttons(False)
         self.overlay.dismiss()
-        self.status.set('Inspecting the area near your cursor with recent task context...')
+        self.status.set('Inspecting the area near your cursor with recent task context...' if cursor is not None
+                        else 'Pointer not on an external primary-screen target; inspecting full screen only.')
         self.root.withdraw()
         operation = self._begin_operation()
         self.root.after(400, lambda: self._capture_question(*settings, question, cursor, screen_size, from_voice, operation))
 
     def _capture_question(self, key: str, model: str, permission: CapturePermission, question: str,
-                          cursor: tuple[int, int], screen_size: tuple[int, int],
+                          cursor: tuple[int, int] | None, screen_size: tuple[int, int],
                           from_voice: bool, operation: int) -> None:
         if self.closed or operation != self.current_operation:
             return
@@ -780,6 +787,8 @@ class DesktopAgent:
             return
 
         try:
+            if cursor is None:
+                raise ValueError('No external pointer target')
             zoom, cursor_region = focused_capture(screenshot, cursor, screen_size)
             frames = [('full screen', screenshot, 'image/png'),
                       ('cursor-focused region, preferred for the user request', zoom, 'image/png')]

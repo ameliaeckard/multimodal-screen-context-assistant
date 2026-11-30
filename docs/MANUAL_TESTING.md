@@ -96,3 +96,4 @@ user-observed verification.
 | P03 | Revoke consent or click Stop watching while restart pending | No watcher restart or new uploads | NOT RUN |
 | P04 | Disconnect network during cursor question; clear memory/revoke consent before response | Sanitized error; stale result cannot alter a newer operation | NOT RUN |
 | P05 | Launch on actual macOS, grant permissions and use read-only voice/cursor question | Observe only if capture works; Windows action request clearly refused | NOT RUN |
+| P06 | Type a cursor question, point at an external control, press Enter; repeat with pointer over Iris and at display boundary | External target uses crop; Iris/secondary pointer uses full-screen only; check actual highlight alignment | NOT RUN |

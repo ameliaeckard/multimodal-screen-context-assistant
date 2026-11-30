@@ -100,3 +100,14 @@ New modules: src/execution_result.py (review, execution record, verification);
 src/api_recovery.py (safe error classification and backoff);
 evaluation/metadata.py, judgments.py, report.py (provenance, human scoring,
 tables/figures); tools/demo_app.py (independent controlled environment).
+
+## Recording path distinction
+
+The original recording agent synthesizes chronological window summaries and
+speech using src/agent.py (default 0.5 FPS, 24 frames, difference-hash threshold
+2, width 1280, 30-second windows). The native desktop video adapter uses
+shared preprocessing and timestamped speech but makes a single desktop
+structured-report request with its selected frames (default sampling 0.5 FPS,
+12 frames; hash threshold 0 and width 1600). The recording-modality ablation
+uses the original window/synthesis path, not the native adapter. Report
+these as distinct configurations; do not silently substitute one for another.
