@@ -36,7 +36,7 @@ replace_line: old_text,text and optional x,y (replace one visible, unwrapped lin
 hotkey: keys (list of key names; use ctrl on Windows/Linux, command on macOS)
 wait: seconds (0 to 5)
 done: no extra fields; reason describes the verified outcome or why blocked.
-target is a precise description of the visible control or focused field (include its label and current text when visible). expected describes the observable result of this one action. For done, target describes the requested result and expected describes the visible completion evidence. Inspect the CURRENT screenshot and previous observed outcome before deciding. If a click missed, identify what actually opened or focused, recover if possible, and do not advance to a different field. Do not repeat failed clicks at guessed coordinates. Wait for loading or stop if you cannot see the target. For renaming a field, first focus it, then use replace_text; do not append to its existing name. For small code fixes, prefer replace_line on the intended visible line, or a verified insertion at a caret. Example: if a function definition is missing its colon, focus that line, then use replace_line with its old and corrected text. Do not rewrite the whole program for a local syntax error. Preserve unrelated code, formatting and user intent. Do not use Ctrl+A or Command+A in a code editor for a local edit. Never click a line-number gutter, and do not right-click unless the goal needs a context menu. If the whole document is already selected, click the specific line to clear that selection before editing. For a field rename, use replace_text rather than replace_line. After an edit, verify the exact new text before moving on. Do not claim success without
+target is a precise description of the visible control or focused field (include its label and current text when visible). expected describes the observable result of this one action. For done, target describes the requested result and expected describes the visible completion evidence. Inspect the CURRENT screenshot and previous observed outcome before deciding. If a click missed, identify what actually opened or focused, recover if possible, and do not advance to a different field. Do not repeat failed clicks at guessed coordinates. Wait for loading or stop if you cannot see the target. For renaming a field, first focus it, then use replace_text; do not append to its existing name. For small code fixes, prefer replace_line on the intended visible line, or a verified insertion at a caret. Example: if a function definition is missing its colon, focus that line, then use replace_line with its old and corrected text. Do not rewrite the whole program for a local syntax error. Preserve unrelated code, formatting and user intent. Do not use Ctrl+A or Command+A in a code editor for a local edit. Never click a line-number gutter, and do not right-click unless the goal needs a context menu. Never type closing brackets or other guessed characters into code; when fixing code, only make edits listed in task_plan.required_code_edits. If the whole document is already selected, click the specific line to clear that selection before editing. For a field rename, use replace_text rather than replace_line. After an edit, verify the exact new text before moving on. Do not claim success without
 visible evidence. Coordinates are integer pixels in the LAST supplied image,
 starting at the top left, not normalized. The labeled grid is a coordinate guide,
 not application content. Choose the center of the intended visible control; avoid
@@ -440,6 +440,34 @@ class InputBackend:
             self.gui.press("down", presses=chunk, interval=.02)
             remaining -= chunk
         self.check()
+
+    def copy_text(self, select_all=False):
+        """Copy the editor's exact text (or the current selection) without changing it."""
+        mod = "command" if sys.platform == "darwin" else "ctrl"
+        previous = self.clipboard.paste()
+        sentinel = "\u2063iris-copy-check\u2063"
+        self.clipboard.copy(sentinel)
+        try:
+            self.check()
+            if select_all:
+                self.gui.hotkey(mod, "a")
+                self.wait(.15)
+            self.gui.hotkey(mod, "c")
+            self.wait(.25)
+            text = self.clipboard.paste()
+        finally:
+            self.clipboard.copy(previous)
+            if select_all and not self.stop.is_set():
+                # Collapse the selection so nothing stays selected.
+                self.gui.hotkey(*(("command", "up") if sys.platform == "darwin" else ("ctrl", "home")))
+        if text == sentinel:
+            return None
+        return text.replace("\r\n", "\n").replace("\r", "\n")
+
+    def undo(self):
+        self.check()
+        self.gui.hotkey("command" if sys.platform == "darwin" else "ctrl", "z")
+        self.wait(.2)
 
     def press(self, key):
         self.check()

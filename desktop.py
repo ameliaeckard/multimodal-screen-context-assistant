@@ -384,29 +384,32 @@ class DesktopAgent:
                 return
             except Exception as exc:
                 summary = "Planning failed (" + type(exc).__name__ + "); Iris will work one step at a time."
-            self.events.put(("plan", summary))
-            if self.stop.wait(3):
+            def announce(text):
+                self.events.put(("plan", text))
+                if not self.stop.wait(3):
+                    self.call_ui(self.overlay.hide_plan)
+            reviewer = lambda stage, action, before, after: review_model(client, model, goal, stage, action, before, after)
+            if plan and plan["code_seen"] and FIX_WORDS.search(goal):
+                # Code fixes use the editor's exact copied text and Python's parser, never
+                # the vision model's reading of the code, and never the general typing agent.
+                said = []
+                def announce_code(text):
+                    said.append(text)
+                    announce(text)
+                result = run_code_fix(plan, capture, backend, reviewer, self.stop, announce=announce_code)
+                self.events.put(("result", (said[0] + "\n\n" if said else "") + "Result: " + result))
                 return
-            self.call_ui(self.overlay.hide_plan)
+            announce(summary)
+            if self.stop.is_set():
+                return
             # With a plan, old session notes are no longer sent; they caused invented code changes.
             action_context = context if plan is None else (
                 "Historical recording transcript: " + self.transcript if recording else "")
-            reviewer = lambda stage, action, before, after: review_model(client, model, goal, stage, action, before, after)
-            if plan and plan["edits"]:
-                # Code fixes: one zoom-checked click into the editor, then keyboard line navigation.
-                result = run_code_fix(plan, capture, backend, reviewer, self.stop,
-                                      replan=lambda frame: make_plan(client, model, goal, frame, ""))
-                self.events.put(("result", summary + "\n\nResult: " + result))
-                return
-            if plan and FIX_WORDS.search(goal) and plan["code_seen"] and not plan["remaining"]:
-                self.events.put(("result", summary + "\n\nResult: nothing changed, because Python finds no "
-                                 "syntax error in the visible code. Describe what it should do differently."))
-                return
             result = run_agent(goal, capture,
                 lambda frame, history, correction: model_action(client, model, goal, frame, history,
                     action_context, recording, correction, plan),
                 backend, self.confirm, self.stop,
-                review=lambda stage, action, before, after: review_model(client, model, goal, stage, action, before, after))
+                review=reviewer)
             self.events.put(("result", summary + "\n\nResult: " + result if summary else result))
         self.start_worker(work)
 

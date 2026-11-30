@@ -67,33 +67,43 @@ def python_fixes(code_lines: list[dict]) -> tuple[list[dict], list[str], str]:
     lines = [r["text"].rstrip("\r\n") for r in rows]
     original = list(lines)
     problems: list[str] = []
-    remaining = ""
-    for _ in range(12):
+    unsupported: list[str] = []
+    masked: set[int] = set()
+    for _ in range(20):
         try:
             ast.parse("\n".join(lines))
             break
         except SyntaxError as exc:
             index = (exc.lineno or 0) - 1
-            if not 0 <= index < len(lines):
-                remaining = exc.msg
+            if not 0 <= index < len(lines) or index in masked:
+                unsupported.append(exc.msg)
                 break
             line = lines[index]
             shown = numbers[index]
+            header_line = re.search(r"on line (\d+)", exc.msg)
             if exc.msg == "expected ':'" and HEADER.match(line):
                 code, comment = _split_comment(line)
                 lines[index] = code + ":" + (" " + comment if comment else "")
                 problems.append(f"Line {shown} is missing a colon at the end of `{code.strip()}`.")
             elif isinstance(exc, IndentationError) and exc.msg.startswith("expected an indented block"):
-                header = next((lines[i] for i in range(index - 1, -1, -1) if lines[i].strip()), "")
+                header_index = next((i for i, n in enumerate(numbers) if header_line and n == int(header_line.group(1))), None)
+                if header_index is None:
+                    header_index = next((i for i in range(index - 1, -1, -1) if lines[i].strip()), None)
+                header = lines[header_index] if header_index is not None else ""
                 indent = header[:len(header) - len(header.lstrip())] + "    "
                 lines[index] = indent + line.lstrip()
                 problems.append(f"Line {shown} (`{line.strip()}`) needs to be indented inside the block above it.")
+            elif len(masked) < 6:
+                # Not safely fixable: report it, set the line aside (never edit it) and keep checking.
+                unsupported.append(f"{exc.msg} on line {shown}")
+                masked.add(index)
+                lines[index] = line[:len(line) - len(line.lstrip())] + "pass"
             else:
-                remaining = f"{exc.msg} on line {shown}"
+                unsupported.append(f"{exc.msg} on line {shown}")
                 break
     edits = [{"line": numbers[i], "old_text": original[i], "text": lines[i]}
-             for i in range(len(lines)) if lines[i] != original[i]]
-    return edits, problems, remaining
+             for i in range(len(lines)) if i not in masked and lines[i] != original[i]]
+    return edits, problems, "; ".join(unsupported)
 
 
 def _clean_steps(value) -> list[str]:
@@ -131,7 +141,9 @@ def build_plan(raw: dict, goal: str, frame=None) -> dict:
     evidence = raw.get("evidence") if isinstance(raw.get("evidence"), str) else ""
     plan = {"problem": problem.strip()[:400], "evidence": evidence.strip()[:400],
             "steps": _clean_steps(raw.get("steps")), "edits": [], "remaining": "",
-            "code_seen": bool(raw.get("code_lines")), "editor_points": _points(raw.get("editor_points"), frame)}
+            "code_seen": bool(raw.get("code_lines")),
+            "code_lines": [r for r in (raw.get("code_lines") if isinstance(raw.get("code_lines"), list) else [])
+                           if isinstance(r, dict) and isinstance(r.get("line"), int) and isinstance(r.get("text"), str)][:400], "editor_points": _points(raw.get("editor_points"), frame)}
     if FIX_WORDS.search(goal):
         edits, problems, remaining = python_fixes(raw.get("code_lines") or [])
         plan["remaining"] = remaining
