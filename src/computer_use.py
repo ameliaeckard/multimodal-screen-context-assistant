@@ -182,6 +182,38 @@ def gridded_png(frame):
     return buffer.getvalue()
 
 
+def mark_points(frame, spacing=115):
+    """Evenly spaced numbered reference points; mark N is index N-1."""
+    cols = max(2, round(frame.width / spacing))
+    rows = max(2, round(frame.height / spacing))
+    return [(round((c + .5) * frame.width / cols), round((r + .5) * frame.height / rows))
+            for r in range(rows) for c in range(cols)]
+
+
+def marked_png(frame):
+    """Draw numbered dots so a vision model can name a location instead of guessing pixels."""
+    with Image.open(BytesIO(frame.png)) as image:
+        base = image.convert("RGBA")
+    layer = Image.new("RGBA", base.size)
+    draw = ImageDraw.Draw(layer)
+    try:
+        font = ImageFont.load_default(size=15)
+    except TypeError:
+        font = ImageFont.load_default()
+    for number, (x, y) in enumerate(mark_points(frame), 1):
+        label = str(number)
+        box = draw.textbbox((0, 0), label, font=font)
+        w, h = box[2] - box[0] + 6, box[3] - box[1] + 6
+        left = min(max(0, x + 6), frame.width - w)
+        top = min(max(0, y - h // 2), frame.height - h)
+        draw.rectangle((left, top, left + w, top + h), fill=(20, 20, 20, 215))
+        draw.text((left + 3 - box[0], top + 3 - box[1]), label, font=font, fill=(255, 255, 255, 255))
+        draw.ellipse((x - 4, y - 4, x + 4, y + 4), fill=(230, 30, 30, 255), outline=(255, 255, 255, 255))
+    buffer = BytesIO()
+    Image.alpha_composite(base, layer).convert("RGB").save(buffer, format="PNG")
+    return buffer.getvalue()
+
+
 def model_action(client, model, goal, frame, history, context="", recording=(), correction="", plan=None):
     """Request one JSON action from the OpenAI vision model."""
     task_plan = None
@@ -433,36 +465,82 @@ class InputBackend:
         """Move the caret to an editor line with the keyboard, not a guessed pixel."""
         self.check()
         self.gui.hotkey(*(("command", "up") if sys.platform == "darwin" else ("ctrl", "home")))
+        self.wait(.05)
         remaining = max(0, min(int(line), 2000) - 1)
         while remaining:
             chunk = min(remaining, 20)
             self.check()
-            self.gui.press("down", presses=chunk, interval=.02)
+            self.gui.press("down", presses=chunk, interval=.03)
             remaining -= chunk
-        self.check()
+        self.wait(.05)
 
-    def copy_text(self, select_all=False):
+    def copy_text(self, select_all=False, collapse=True):
         """Copy the editor's exact text (or the current selection) without changing it."""
         mod = "command" if sys.platform == "darwin" else "ctrl"
         previous = self.clipboard.paste()
         sentinel = "\u2063iris-copy-check\u2063"
         self.clipboard.copy(sentinel)
+        text = sentinel
         try:
             self.check()
             if select_all:
                 self.gui.hotkey(mod, "a")
                 self.wait(.15)
             self.gui.hotkey(mod, "c")
-            self.wait(.25)
-            text = self.clipboard.paste()
+            for _ in range(10):  # browsers can take a moment to fill the clipboard
+                self.wait(.1)
+                text = self.clipboard.paste()
+                if text != sentinel:
+                    break
         finally:
             self.clipboard.copy(previous)
-            if select_all and not self.stop.is_set():
-                # Collapse the selection so nothing stays selected.
-                self.gui.hotkey(*(("command", "up") if sys.platform == "darwin" else ("ctrl", "home")))
+        if select_all and collapse:
+            self.collapse()
         if text == sentinel:
             return None
         return text.replace("\r\n", "\n").replace("\r", "\n")
+
+    def collapse(self):
+        """Move the caret to the start of the document, clearing any selection."""
+        self.check()
+        self.gui.hotkey(*(("command", "up") if sys.platform == "darwin" else ("ctrl", "home")))
+        self.check()
+
+    def hover_kind(self, action, frame):
+        """Move over a point without clicking and report the mouse cursor shape.
+
+        Returns "text" over editable/selectable text, "hand" over links and
+        buttons, "other" for anything else, or None where the shape cannot be
+        read (outside Windows).
+        """
+        self.check()
+        if getattr(self, "expected_pointer", None) is None:
+            self.arm_pointer()
+        self.glide(frame.point(action["x"], action["y"]), show=False)
+        self.wait(.15)
+        if sys.platform != "win32":
+            return None
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class CURSORINFO(ctypes.Structure):
+                _fields_ = [("cbSize", wintypes.DWORD), ("flags", wintypes.DWORD),
+                            ("hCursor", ctypes.c_void_p), ("ptScreenPos", wintypes.POINT)]
+            user32 = ctypes.windll.user32
+            user32.LoadCursorW.restype = ctypes.c_void_p
+            user32.LoadCursorW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+            info = CURSORINFO()
+            info.cbSize = ctypes.sizeof(CURSORINFO)
+            if not user32.GetCursorInfo(ctypes.byref(info)):
+                return "other"
+            if info.hCursor == user32.LoadCursorW(None, 32513):  # IDC_IBEAM
+                return "text"
+            if info.hCursor == user32.LoadCursorW(None, 32649):  # IDC_HAND
+                return "hand"
+        except Exception:
+            pass
+        return "other"
 
     def undo(self):
         self.check()

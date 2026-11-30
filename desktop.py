@@ -24,7 +24,7 @@ from src.agent import client_from_key
 from src.computer_use import InputBackend, Stopped, capture_screen, model_action, review_model, run_agent
 from src.desktop_overlay import DesktopOverlay
 from src.code_fix import run_code_fix
-from src.task_plan import FIX_WORDS, format_plan, make_plan
+from src.task_plan import CODE_WORDS, FIX_WORDS, format_plan, make_plan
 from src.context_memory import SessionMemory
 from src.pipeline import frames_near, question_timestamps, spread_frames, stamp
 from src.voice import VoiceListener, SpeechOutput
@@ -384,19 +384,47 @@ class DesktopAgent:
                 return
             except Exception as exc:
                 summary = "Planning failed (" + type(exc).__name__ + "); Iris will work one step at a time."
+            # Moving the mouse while Iris was only thinking is not a takeover.
+            backend.arm_pointer()
             def announce(text):
                 self.events.put(("plan", text))
                 if not self.stop.wait(3):
                     self.call_ui(self.overlay.hide_plan)
+                    backend.arm_pointer()
             reviewer = lambda stage, action, before, after: review_model(client, model, goal, stage, action, before, after)
-            if plan and plan["code_seen"] and FIX_WORDS.search(goal):
+            code_goal = FIX_WORDS.search(goal) and (CODE_WORDS.search(goal) or (plan and plan["code_seen"]))
+            if code_goal:
                 # Code fixes use the editor's exact copied text and Python's parser, never
                 # the vision model's reading of the code, and never the general typing agent.
                 said = []
                 def announce_code(text):
                     said.append(text)
                     announce(text)
-                result = run_code_fix(plan, capture, backend, reviewer, self.stop, announce=announce_code)
+                def ask_user():
+                    # Last resort that always works: the user points at their code once.
+                    from pynput import mouse
+                    clicked = threading.Event()
+                    def on_click(x, y, button, pressed):
+                        if not pressed:
+                            clicked.set()
+                            return False
+                    listener = mouse.Listener(on_click=on_click)
+                    listener.start()
+                    self.events.put(("plan", "Iris could not find your code editor on its own.\n"
+                                     "Click once inside your code. Iris will continue automatically."))
+                    try:
+                        deadline = time.monotonic() + 30
+                        while not clicked.wait(.1):
+                            if self.stop.is_set() or time.monotonic() > deadline:
+                                return False
+                    finally:
+                        listener.stop()
+                        self.call_ui(self.overlay.hide_plan)
+                    if self.stop.wait(.4):
+                        return False
+                    backend.arm_pointer()  # the user moved the mouse on purpose
+                    return True
+                result = run_code_fix(plan or {}, capture, backend, self.stop, announce=announce_code, ask_user=ask_user)
                 self.events.put(("result", (said[0] + "\n\n" if said else "") + "Result: " + result))
                 return
             announce(summary)

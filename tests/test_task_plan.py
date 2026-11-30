@@ -9,6 +9,12 @@ from PIL import Image
 from src.computer_use import ScreenFrame
 from src.task_plan import build_plan, format_plan, make_plan, python_fixes
 
+def png(width, height):
+    buf = BytesIO()
+    Image.new("RGB", (width, height), "white").save(buf, format="PNG")
+    return buf.getvalue()
+
+
 SUM_CODE = [
     {"line": 1, "text": "# Online Python compiler (interpreter) to run Python online."},
     {"line": 2, "text": "# Write Python 3 code in this online editor and run it."},
@@ -59,13 +65,19 @@ def test_build_plan_overrides_model_guess_for_fix_requests():
     assert format_plan(plan).startswith("Problem: ") and "\n2. Go to line 4" in format_plan(plan)
 
 
-def test_editor_points_are_validated_and_clean_code_is_reported():
-    frame = SimpleNamespace(width=100, height=50)
+def test_editor_marks_become_points_and_clean_code_is_reported():
+    from src.computer_use import mark_points, marked_png
+    frame = ScreenFrame(png(1600, 900), 1600, 900, 1600, 900)
+    spots = mark_points(frame)
+    assert len(spots) == 112 and all(0 <= x < 1600 and 0 <= y < 900 for x, y in spots)
+    assert Image.open(BytesIO(marked_png(frame))).size == (1600, 900)
     raw = {"problem": "", "steps": [], "code_lines": [{"line": 1, "text": "x = 1"}],
-           "editor_points": [{"x": 40, "y": 20}, {"x": 42.0, "y": 21}, {"x": 400, "y": 2}, {"x": 70, "y": 30}, "bad"]}
+           "editor_marks": [46, 46.0, 0, 999, "bad", 60]}
     plan = build_plan(raw, "fix my code", frame)
-    assert plan["editor_points"] == [{"x": 40, "y": 20}, {"x": 70, "y": 30}]
+    assert plan["editor_points"] == [{"x": spots[45][0], "y": spots[45][1], "mark": 46},
+                                     {"x": spots[59][0], "y": spots[59][1], "mark": 60}]
     assert plan["edits"] == [] and plan["problem"].startswith("Python finds no syntax error")
+    assert build_plan(raw, "fix my code")["editor_points"] == []
 
 
 def test_non_fix_goal_keeps_ordered_unique_steps():
@@ -89,5 +101,6 @@ def test_make_plan_sends_screenshot_and_parses_reply():
     Image.new("RGB", (40, 20), "white").save(buf, format="PNG")
     plan = make_plan(client, "m", "fix my code", ScreenFrame(buf.getvalue(), 40, 20, 40, 20), "old a * b note")
     assert seen["response_format"] == {"type": "json_object"}
-    assert seen["messages"][1]["content"][2]["type"] == "image_url"
+    images = [part for part in seen["messages"][1]["content"] if part["type"] == "image_url"]
+    assert len(images) == 2  # clean screenshot for reading, marked screenshot for locating
     assert [e["line"] for e in plan["edits"]] == [4, 5]
