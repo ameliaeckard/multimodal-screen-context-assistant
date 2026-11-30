@@ -36,7 +36,7 @@ replace_line: old_text,text and optional x,y (replace one visible, unwrapped lin
 hotkey: keys (list of key names; use ctrl on Windows/Linux, command on macOS)
 wait: seconds (0 to 5)
 done: no extra fields; reason describes the verified outcome or why blocked.
-target is a precise description of the visible control or focused field (include its label and current text when visible). expected describes the observable result of this one action. For done, target describes the requested result and expected describes the visible completion evidence. Inspect the CURRENT screenshot and previous observed outcome before deciding. If a click missed, identify what actually opened or focused, recover if possible, and do not advance to a different field. Do not repeat failed clicks at guessed coordinates. Wait for loading or stop if you cannot see the target. For renaming a field, first focus it, then use replace_text; do not append to its existing name. For small code fixes, prefer replace_line on the intended visible line, or a verified insertion at a caret. Example: if a function definition is missing its colon, focus that line, then use replace_line with its old and corrected text. Do not rewrite the whole program for a local syntax error. Preserve unrelated code, formatting and user intent. Do not use Ctrl+A or Command+A in a code editor for a local edit. If the whole document is already selected, click the specific line to clear that selection before editing. For a field rename, use replace_text rather than replace_line. After an edit, verify the exact new text before moving on. Do not claim success without
+target is a precise description of the visible control or focused field (include its label and current text when visible). expected describes the observable result of this one action. For done, target describes the requested result and expected describes the visible completion evidence. Inspect the CURRENT screenshot and previous observed outcome before deciding. If a click missed, identify what actually opened or focused, recover if possible, and do not advance to a different field. Do not repeat failed clicks at guessed coordinates. Wait for loading or stop if you cannot see the target. For renaming a field, first focus it, then use replace_text; do not append to its existing name. For small code fixes, prefer replace_line on the intended visible line, or a verified insertion at a caret. Example: if a function definition is missing its colon, focus that line, then use replace_line with its old and corrected text. Do not rewrite the whole program for a local syntax error. Preserve unrelated code, formatting and user intent. Do not use Ctrl+A or Command+A in a code editor for a local edit. Never click a line-number gutter, and do not right-click unless the goal needs a context menu. If the whole document is already selected, click the specific line to clear that selection before editing. For a field rename, use replace_text rather than replace_line. After an edit, verify the exact new text before moving on. Do not claim success without
 visible evidence. Coordinates are integer pixels in the LAST supplied image,
 starting at the top left, not normalized. The labeled grid is a coordinate guide,
 not application content. Choose the center of the intended visible control; avoid
@@ -418,10 +418,32 @@ class InputBackend:
 
     def select_line(self):
         self.check()
-        # Home twice handles editors that first jump to the first non-space.
-        self.gui.press("home", presses=2, interval=.05)
+        if sys.platform == "darwin":
+            self.gui.hotkey("command", "left")
+            self.check()
+            self.gui.hotkey("shift", "command", "right")
+        else:
+            # Home twice handles editors that first jump to the first non-space.
+            self.gui.press("home", presses=2, interval=.05)
+            self.check()
+            self.gui.hotkey("shift", "end")
         self.check()
-        self.gui.hotkey("shift", "end")
+
+    def goto_line(self, line):
+        """Move the caret to an editor line with the keyboard, not a guessed pixel."""
+        self.check()
+        self.gui.hotkey(*(("command", "up") if sys.platform == "darwin" else ("ctrl", "home")))
+        remaining = max(0, min(int(line), 2000) - 1)
+        while remaining:
+            chunk = min(remaining, 20)
+            self.check()
+            self.gui.press("down", presses=chunk, interval=.02)
+            remaining -= chunk
+        self.check()
+
+    def press(self, key):
+        self.check()
+        self.gui.press(key)
         self.check()
 
     def execute(self, action, frame):
@@ -486,6 +508,14 @@ def changed_fraction(diff, threshold=18):
     for channel in channels[1:]:
         maximum = ImageChops.lighter(maximum, channel)
     return sum(maximum.histogram()[threshold:]) / (diff.width * diff.height)
+
+
+def big_change(before, after, limit=.015):
+    """True when a large region changed, such as a menu, dialog or new page."""
+    if (before.width, before.height) != (after.width, after.height):
+        return True
+    with Image.open(BytesIO(before.png)) as a, Image.open(BytesIO(after.png)) as b:
+        return changed_fraction(ImageChops.difference(a.convert("RGB"), b.convert("RGB"))) > limit
 
 
 def same_screen(before, after, action):
@@ -698,7 +728,14 @@ def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40,
                     recovery=""
                 else:
                     failures+=1
-                    recovery=("Previous action did NOT have a verified result: "+outcome["reason"]+
+                    closed=""
+                    if (kind in ("click","double_click") and outcome["status"]=="failed" and
+                            hasattr(backend,"press") and big_change(original_frame,after)):
+                        # A wrong click often opens a menu that hides the target. Close it first.
+                        backend.press("escape")
+                        settle(capture,stop)
+                        closed=" Iris pressed Escape to close what that click opened; the earlier screen should be back."
+                    recovery=("Previous action did NOT have a verified result: "+outcome["reason"]+closed+
                               ". Reinspect current screen. Correct the actual problem before continuing; "
                               "do not blindly repeat typing or click another unrelated field.")
                     if kind in ("type_text","replace_text","replace_line") and outcome["status"]=="uncertain":

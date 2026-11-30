@@ -54,9 +54,18 @@ def test_build_plan_overrides_model_guess_for_fix_requests():
            "steps": ["Change a + b to a * b"], "code_lines": SUM_CODE}
     plan = build_plan(raw, "can you fix my python code")
     assert "colon" in plan["problem"] and "multipl" not in plan["problem"]
-    assert len(plan["steps"]) == 2 and plan["steps"][0].startswith("Click line 4")
+    assert len(plan["steps"]) == 4 and plan["steps"][1].startswith("Go to line 4 with the keyboard")
     assert plan["edits"][1]["text"] == "    return (a + b)"
-    assert format_plan(plan).startswith("Problem: ") and "\n1. Click line 4" in format_plan(plan)
+    assert format_plan(plan).startswith("Problem: ") and "\n2. Go to line 4" in format_plan(plan)
+
+
+def test_editor_points_are_validated_and_clean_code_is_reported():
+    frame = SimpleNamespace(width=100, height=50)
+    raw = {"problem": "", "steps": [], "code_lines": [{"line": 1, "text": "x = 1"}],
+           "editor_points": [{"x": 40, "y": 20}, {"x": 42.0, "y": 21}, {"x": 400, "y": 2}, {"x": 70, "y": 30}, "bad"]}
+    plan = build_plan(raw, "fix my code", frame)
+    assert plan["editor_points"] == [{"x": 40, "y": 20}, {"x": 70, "y": 30}]
+    assert plan["edits"] == [] and plan["problem"].startswith("Python finds no syntax error")
 
 
 def test_non_fix_goal_keeps_ordered_unique_steps():

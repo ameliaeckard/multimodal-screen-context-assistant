@@ -23,7 +23,8 @@ from typing import Any
 from src.agent import client_from_key
 from src.computer_use import InputBackend, Stopped, capture_screen, model_action, review_model, run_agent
 from src.desktop_overlay import DesktopOverlay
-from src.task_plan import format_plan, make_plan
+from src.code_fix import run_code_fix
+from src.task_plan import FIX_WORDS, format_plan, make_plan
 from src.context_memory import SessionMemory
 from src.pipeline import frames_near, question_timestamps, spread_frames, stamp
 from src.voice import VoiceListener, SpeechOutput
@@ -390,6 +391,17 @@ class DesktopAgent:
             # With a plan, old session notes are no longer sent; they caused invented code changes.
             action_context = context if plan is None else (
                 "Historical recording transcript: " + self.transcript if recording else "")
+            reviewer = lambda stage, action, before, after: review_model(client, model, goal, stage, action, before, after)
+            if plan and plan["edits"]:
+                # Code fixes: one zoom-checked click into the editor, then keyboard line navigation.
+                result = run_code_fix(plan, capture, backend, reviewer, self.stop,
+                                      replan=lambda frame: make_plan(client, model, goal, frame, ""))
+                self.events.put(("result", summary + "\n\nResult: " + result))
+                return
+            if plan and FIX_WORDS.search(goal) and plan["code_seen"] and not plan["remaining"]:
+                self.events.put(("result", summary + "\n\nResult: nothing changed, because Python finds no "
+                                 "syntax error in the visible code. Describe what it should do differently."))
+                return
             result = run_agent(goal, capture,
                 lambda frame, history, correction: model_action(client, model, goal, frame, history,
                     action_context, recording, correction, plan),
