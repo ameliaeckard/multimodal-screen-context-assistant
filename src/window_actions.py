@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-SUPPORTED_TYPES = {"Edit", "Button", "CheckBox", "RadioButton", "ListItem", "DataItem", "ToggleButton"}
+SUPPORTED_TYPES = {"Edit", "Button", "CheckBox", "RadioButton", "ListItem", "DataItem"}
 
 
 def configure_windows_dpi():
@@ -78,7 +78,10 @@ class WindowActions:
         self.check_target()
         from pywinauto.uia_element_info import UIAElementInfo
         from pywinauto.controls.uiawrapper import UIAWrapper
-        from pywinauto.uia_defines import NoPatternInterfaceError
+        from pywinauto.uia_defines import IUIA, NoPatternInterfaceError
+        from comtypes import COMError
+        self.known_types = frozenset(IUIA().known_control_types)
+        self.provider_errors = (COMError, KeyError, AttributeError, OSError, ValueError, RuntimeError)
         self.info_class = UIAElementInfo
         self.wrapper = UIAWrapper
         self.no_pattern = NoPatternInterfaceError
@@ -124,9 +127,15 @@ class WindowActions:
     def _target_elements(self):
         # Search only the reviewed native window, never the entire desktop.
         root = self.info_class(self.target["hwnd"])
-        for kind in sorted(SUPPORTED_TYPES):
-            for info in root.descendants(control_type=kind):
-                yield info
+        # Toggle is a pattern, not a registered UIA control type.
+        available = SUPPORTED_TYPES.intersection(self.known_types)
+        for kind in sorted(available):
+            try:
+                elements = root.descendants(control_type=kind)
+            except self.provider_errors as exc:
+                print(f"[Iris UIA] inventory skipped {kind}: {type(exc).__name__}", flush=True)
+                continue
+            yield from elements
 
     def catalog(self):
         """Read-only inventory of supported visible controls and exact bindings."""
@@ -148,9 +157,12 @@ class WindowActions:
                 seen.add(binding["runtime_id"])
                 entries.append({"id": f"c{len(entries)+1}", "x": (l+r)//2, "y": (t+b)//2,
                                 "binding": binding})
-            except (UnsupportedControl, RuntimeError, ValueError, OSError):
+            except self.provider_errors as exc:
+                if not isinstance(exc, UnsupportedControl):
+                    print(f"[Iris UIA] control skipped: {type(exc).__name__}", flush=True)
                 continue
         self.check_target()
+        print(f"[Iris UIA] inventory: {len(entries)} compatible controls", flush=True)
         return entries
 
     def _bound_control(self, x, y, expected):
@@ -165,7 +177,7 @@ class WindowActions:
                 control = self._eligible_wrapper(self.info_class(expected["handle"]))
                 if self.fingerprint(control) == expected:
                     return control
-            except (UnsupportedControl, RuntimeError, ValueError, OSError):
+            except getattr(self, "provider_errors", (RuntimeError, ValueError, OSError, KeyError, AttributeError)):
                 pass
         matches = []
         root = self.info_class(self.target["hwnd"])
@@ -176,7 +188,7 @@ class WindowActions:
                 control = self._eligible_wrapper(info)
                 if self.fingerprint(control) == expected:
                     matches.append(control)
-            except (UnsupportedControl, RuntimeError, ValueError, OSError):
+            except getattr(self, "provider_errors", (RuntimeError, ValueError, OSError, KeyError, AttributeError)):
                 continue
         if len(matches) != 1:
             raise UnsupportedControl("The reviewed control changed or is no longer uniquely identifiable.")
@@ -193,8 +205,7 @@ class WindowActions:
         # Text inside a button is commonly a child of the actionable control.
         for _ in range(12):
             self._inside_target(info)
-            if info.control_type in {"Edit", "Button", "CheckBox", "RadioButton",
-                                     "ListItem", "DataItem", "ComboBox", "ToggleButton"}:
+            if info.control_type in SUPPORTED_TYPES:
                 if info.element.CurrentIsPassword:
                     raise UnsupportedControl("Password controls cannot be edited.")
                 control = self.wrapper(info)
@@ -217,7 +228,7 @@ class WindowActions:
         """Read UIA identity and required pattern, not the editable field value."""
         info = control.element_info
         kind = info.control_type
-        patterns = {"Edit": "value", "CheckBox": "toggle", "ToggleButton": "toggle",
+        patterns = {"Edit": "value", "CheckBox": "toggle",
                     "RadioButton": "selection_item", "ListItem": "selection_item",
                     "DataItem": "selection_item", "Button": "invoke"}
         pattern = patterns.get(kind)
@@ -228,7 +239,14 @@ class WindowActions:
             if pattern == "value" and interface.CurrentIsReadOnly:
                 raise UnsupportedControl("The reviewed field is read-only.")
         except self.no_pattern as exc:
-            raise UnsupportedControl("The required accessibility pattern is unavailable.") from exc
+            if kind != "Button":
+                raise UnsupportedControl("The required accessibility pattern is unavailable.") from exc
+            # A UIA Button can implement Toggle instead of Invoke.
+            try:
+                control.iface_toggle
+                pattern = "toggle"
+            except self.no_pattern as toggle_exc:
+                raise UnsupportedControl("The required button pattern is unavailable.") from toggle_exc
         name = str(info.name or "")
         if re.search(r"\b(delete|erase|purchase|pay|send|password|reset|shutdown|uninstall)\b", name, re.I):
             raise UnsupportedControl("Potentially destructive or sensitive control refused.")
@@ -291,7 +309,7 @@ class WindowActions:
             return True
         # Invoke only documented control patterns, never click_input()/set_focus().
         try:
-            if kind in {"CheckBox", "ToggleButton"}:
+            if expected["pattern"] == "toggle":
                 control.iface_toggle.Toggle()
             elif kind in {"RadioButton", "ListItem", "DataItem"}:
                 control.iface_selection_item.Select()

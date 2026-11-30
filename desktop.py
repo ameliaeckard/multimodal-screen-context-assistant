@@ -981,13 +981,16 @@ class DesktopAgent:
         mask = self.overlay.cover_boxes()
         context = self.memory.context(issue, workspace=str(target['pid']) + ':' + str(target['hwnd']))
         def worker():
+            stage = 'target check'
             try:
                 from openai import OpenAI
                 permission.check()
                 if snapshot_target() != target:
                     raise RuntimeError('Target changed before accessibility inspection.')
+                stage = 'accessibility inventory'
                 catalog = read_control_catalog(target, (width, height), logical_size)
                 permission.check()
+                stage = 'model plan generation'
                 plan = request_plan(screenshot, permission.wrap_client(OpenAI(api_key=key, timeout=60, max_retries=0)), model=model,
                                     issue=issue, context=context,
                                     width=width, height=height, catalog=catalog)
@@ -996,6 +999,7 @@ class DesktopAgent:
                 plan['target'] = target
                 plan['original_request'] = request or goal or observation
                 permission.check()
+                stage = 'screen consistency check'
                 if plan['steps']:
                     # Refuse if the target or the immediate click regions changed
                     # between the reviewed screenshot and the accessibility inspection.
@@ -1004,13 +1008,21 @@ class DesktopAgent:
                     current = capture_png(mask=mask, logical_size=logical_size)
                     if not click_regions_unchanged(screenshot, current, plan['steps']):
                         raise RuntimeError('Target control regions changed during planning.')
+                stage = 'control binding'
                 plan = prepare_review(plan)
                 self.events.put(('guarded_plan', (permission, operation, plan)))
             except Exception as exc:
                 message = classify_failure(exc).message
                 if isinstance(exc, RuntimeError):
                     message = 'The target or accessibility provider could not be validated. Keep the intended application visible and try again.'
-                self.events.put(('guarded_plan', (permission, operation, self._blocked_plan(message))))
+                # Do not expose exception payloads, model outputs or screen contents.
+                import traceback
+                frames = traceback.extract_tb(exc.__traceback__)
+                site = f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else 'unknown'
+                diagnostic = f'{stage}: {type(exc).__name__} ({site})'
+                print(f'[Iris planning] {diagnostic}', flush=True)
+                self.events.put(('guarded_plan', (permission, operation, self._blocked_plan(
+                    f'{diagnostic}. {message}'))))
         threading.Thread(target=worker, daemon=True).start()
 
     def show_plan(self, plan: dict) -> None:

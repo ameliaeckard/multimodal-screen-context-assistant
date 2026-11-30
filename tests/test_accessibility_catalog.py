@@ -86,3 +86,46 @@ def test_bound_control_rejects_changed_ambiguous_or_off_control(infos,point):
     w = mock_window(infos)
     with pytest.raises(UnsupportedControl):
         w._control(*point,binding())
+
+
+def test_inventory_uses_only_registered_control_types_and_preserves_valid_fields():
+    from src.window_actions import SUPPORTED_TYPES
+    w = WindowActions.__new__(WindowActions)
+    w.target = {"hwnd":42, "rect":(0,0,100,100)}
+    w.source_size = (100,100)
+    w.known_types = {"Button","Edit","CheckBox","DataItem","ListItem","RadioButton"}
+    w.provider_errors = (KeyError, RuntimeError, AttributeError)
+    w.check_target = lambda: None
+    requested = []
+    b = binding()
+    def descendants(control_type):
+        requested.append(control_type)
+        if control_type == "Button":
+            raise KeyError("provider lookup unavailable")
+        if control_type == "Edit":
+            return [b]
+        return []
+    w.info_class = lambda hwnd: SimpleNamespace(descendants=descendants)
+    w._eligible_wrapper = lambda info: info
+    w.fingerprint = lambda control: control
+    rows = w.catalog()
+    assert "ToggleButton" not in SUPPORTED_TYPES
+    assert "ToggleButton" not in requested
+    assert rows == [{"id":"c1","x":50,"y":30,"binding":b}]
+
+
+def test_model_request_uses_inventory_and_resolves_native_edit():
+    import json
+    b = binding()
+    def create(**kwargs):
+        assert "control_id" in kwargs["messages"][0]["content"]
+        assert "Output directory" in str(kwargs["messages"][1])
+        response = {"summary":"Fix directory", "steps":[
+            {"kind":"click","control_id":"c1"},{"kind":"key","key":"ctrl+a"},
+            {"kind":"type","text":"demo:/output"}]}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(response)))])
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    plan = cu.request_plan(b"mock", client, model="fake", issue="Fix directory", context="",
+                           width=100,height=100,catalog=[{"id":"c1","x":50,"y":30,"binding":b}])
+    assert plan["catalog_bindings"] == {0:b}
+    assert plan["steps"][-1]["text"] == "demo:/output"
