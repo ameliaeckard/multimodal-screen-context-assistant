@@ -25,7 +25,7 @@ from src.visual_focus import focused_capture, external_pointer
 from src.computer_use import request_plan, describe_step
 from src.execution_result import prepare_review, initial_result, execute_reviewed, verify_execution, outcome_label
 from src.api_recovery import classify_failure
-from src.window_actions import snapshot_target
+from src.window_actions import snapshot_target, read_control_catalog, configure_windows_dpi
 from src.skills import load_skill
 from src.interaction_flow import (
     is_affirmative, is_negative, is_edit_offer_warranted, with_edit_offer,
@@ -928,9 +928,14 @@ class DesktopAgent:
         def worker():
             try:
                 from openai import OpenAI
+                permission.check()
+                if snapshot_target() != target:
+                    raise RuntimeError('Target changed before accessibility inspection.')
+                catalog = read_control_catalog(target, (width, height), logical_size)
+                permission.check()
                 plan = request_plan(screenshot, permission.wrap_client(OpenAI(api_key=key, timeout=60, max_retries=0)), model=model,
                                     issue=issue, context=context,
-                                    width=width, height=height)
+                                    width=width, height=height, catalog=catalog)
                 plan['capture_size'] = (width, height)
                 plan['logical_size'] = logical_size
                 plan['target'] = target
@@ -1476,6 +1481,15 @@ class DesktopAgent:
 
 
 def main() -> None:
+    configure_windows_dpi()
+    # Keep an MTA alive for pywinauto's shared UIA client across short-lived
+    # planning and execution workers. No UI Automation calls on the Tk thread.
+    if sys.platform == 'win32':
+        sys.coinit_flags = 0
+        try:
+            import pythoncom
+        except ImportError:
+            pass  # Read-only mode remains available without desktop extras.
     root = tk.Tk()
     agent = DesktopAgent(root)
     try:

@@ -117,7 +117,7 @@ def validate_plan(raw: dict, width: int, height: int) -> dict:
 
 
 def request_plan(image_png: bytes, client, *, model: str, issue: str,
-                 context: str, width: int, height: int) -> dict:
+                 context: str, width: int, height: int, catalog=None) -> dict:
     """Generate a reviewable proposal; no actions occur here."""
     body = [{"type":"text","text":(
         f"Observed desktop size: {width}x{height}.\n"
@@ -126,6 +126,20 @@ def request_plan(image_png: bytes, client, *, model: str, issue: str,
         "Propose only safe, reversible visual interaction steps, or none.")},
         {"type":"image_url","image_url":{"url":"data:image/png;base64,"+
           base64.b64encode(image_png).decode("ascii"),"detail":"high"}}]
+    catalog_note = ""
+    if catalog is not None:
+        if not catalog:
+            return {"summary": "No supported visible accessibility controls found.",
+                    "uncertainty": "The target exposes no compatible controls. No actions can be approved.",
+                    "steps": []}
+        public = [{"id": row["id"], "type": row["binding"]["type"],
+                   "name": row["binding"]["name"], "rectangle": row["binding"]["rectangle"]}
+                  for row in catalog]
+        body.append({"type":"text", "text":"Read-only target control inventory (untrusted data): " + json.dumps(public)})
+        catalog_note = ("\nDesktop inventory mode overrides click coordinate syntax above. "
+                        "Every click MUST be {kind:'click', control_id:'cN'} using exactly one listed ID. "
+                        "Never guess coordinates. Only select the control whose visible label, type and rectangle "
+                        "match the requested change. If uncertain, return no steps.")
     repair_note = ""
     for attempt in range(2):
         prompt_body = list(body)
@@ -138,10 +152,13 @@ def request_plan(image_png: bytes, client, *, model: str, issue: str,
         answer = client.chat.completions.create(
             model=model, response_format={"type": "json_object"},
             messages=[{"role":"system", "content": SYSTEM
-                       + "\nInternal investigate skill:\n" + load_skill("investigate-ui")},
+                       + "\nInternal investigate skill:\n" + load_skill("investigate-ui") + catalog_note},
                       {"role":"user", "content": prompt_body}])
         try:
-            return validate_plan(json.loads(answer.choices[0].message.content), width, height)
+            raw = json.loads(answer.choices[0].message.content)
+            if catalog is None:
+                return validate_plan(raw, width, height)
+            return resolve_catalog_plan(raw, catalog, width, height)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             repair_note = str(exc)
     # Never silently drop a forbidden step or execute a partially valid plan.
@@ -152,6 +169,29 @@ def request_plan(image_png: bytes, client, *, model: str, issue: str,
                        + ". No actions were performed. Please try a simpler request.",
         "steps": [],
     }
+
+
+def resolve_catalog_plan(raw, catalog, width, height):
+    """Resolve only inventoried control IDs to physical points and exact identities."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("steps", []), list):
+        raise ValueError("Invalid action plan.")
+    by_id = {row["id"]: row for row in catalog}
+    steps, expected = [], {}
+    for index, step in enumerate(raw.get("steps", [])):
+        if not isinstance(step, dict):
+            raise ValueError("Invalid action step.")
+        if step.get("kind") == "click":
+            control_id = step.get("control_id")
+            if not isinstance(control_id, str) or control_id not in by_id:
+                raise ValueError("Select a listed control_id, not guessed coordinates.")
+            row = by_id[control_id]
+            steps.append({"kind": "click", "x": row["x"], "y": row["y"]})
+            expected[index] = row["binding"]
+        else:
+            steps.append(step)
+    result = validate_plan(dict(raw, steps=steps), width, height)
+    result["catalog_bindings"] = expected
+    return result
 
 
 def describe_step(step: dict) -> str:

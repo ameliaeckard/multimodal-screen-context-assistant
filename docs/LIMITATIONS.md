@@ -63,3 +63,5 @@ pauses across foreground questions/reviews, speech and active follow-up
 windows; explicit stop/revocation cancels restart. A cursor over Iris's own
 windows or outside the primary display cannot establish a grounded target.
 Synthetic coordinate tests do not establish physical highlight accuracy.
+
+Accessibility repair: desktop planning now receives a bounded read-only inventory of compatible controls within the reviewed window. Model selections must reference listed control IDs; exact fingerprints are checked at preflight and execution. DPI awareness is requested before Tk startup on Windows. Physical Windows provider compatibility and the controlled native form still require hands-on verification. No global-input fallback was added.

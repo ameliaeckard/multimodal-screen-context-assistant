@@ -10,6 +10,24 @@ import os
 import re
 import sys
 
+SUPPORTED_TYPES = {"Edit", "Button", "CheckBox", "RadioButton", "ListItem", "DataItem", "ToggleButton"}
+
+
+def configure_windows_dpi():
+    """Request physical-pixel Win32 coordinates before Tk creates any HWNDs."""
+    if sys.platform != "win32":
+        return
+    import ctypes
+    try:
+        if ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+            return
+    except (AttributeError, OSError):
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except (AttributeError, OSError):
+        pass
+
 
 def _windows():
     if sys.platform != "win32":
@@ -90,12 +108,84 @@ class WindowActions:
             if handle:
                 if self.gui.GetAncestor(handle, 2) == self.target["hwnd"]:
                     return
-                raise RuntimeError("The selected control is outside the reviewed application.")
+                raise UnsupportedControl("The selected control is outside the reviewed application.")
             info = info.parent
-        raise RuntimeError("Cannot associate this control with the reviewed application.")
+        raise UnsupportedControl("Cannot associate this control with the reviewed application.")
 
-    def _control(self, x, y):
+    def _eligible_wrapper(self, info):
+        self._inside_target(info)
+        if info.control_type not in SUPPORTED_TYPES or info.element.CurrentIsPassword:
+            raise UnsupportedControl("Unsupported or sensitive control.")
+        control = self.wrapper(info)
+        if not control.is_enabled() or not control.is_visible():
+            raise UnsupportedControl("The reviewed control is not enabled and visible.")
+        return control
+
+    def _target_elements(self):
+        # Search only the reviewed native window, never the entire desktop.
+        root = self.info_class(self.target["hwnd"])
+        for kind in sorted(SUPPORTED_TYPES):
+            for info in root.descendants(control_type=kind):
+                yield info
+
+    def catalog(self):
+        """Read-only inventory of supported visible controls and exact bindings."""
         self.check_target()
+        sw, sh = self.source_size
+        bounds = self.target["rect"]
+        entries = []
+        seen = set()
+        for index, info in enumerate(self._target_elements()):
+            if index >= 600 or len(entries) >= 80:
+                break
+            try:
+                binding = self.fingerprint(self._eligible_wrapper(info))
+                l,t,r,b = binding["rectangle"]
+                l,t = max(l, bounds[0], 0), max(t, bounds[1], 0)
+                r,b = min(r, bounds[2], sw), min(b, bounds[3], sh)
+                if r <= l or b <= t or binding["runtime_id"] in seen:
+                    continue
+                seen.add(binding["runtime_id"])
+                entries.append({"id": f"c{len(entries)+1}", "x": (l+r)//2, "y": (t+b)//2,
+                                "binding": binding})
+            except (UnsupportedControl, RuntimeError, ValueError, OSError):
+                continue
+        self.check_target()
+        return entries
+
+    def _bound_control(self, x, y, expected):
+        """Resolve exact reviewed identity within its original window, not an overlay."""
+        self.check_target()
+        l,t,r,b = expected["rectangle"]
+        if not (l <= x < r and t <= y < b):
+            raise UnsupportedControl("Reviewed point is outside the bound control.")
+        # Native handle is an efficient lookup, but the full fingerprint must match.
+        if expected.get("handle"):
+            try:
+                control = self._eligible_wrapper(self.info_class(expected["handle"]))
+                if self.fingerprint(control) == expected:
+                    return control
+            except (UnsupportedControl, RuntimeError, ValueError, OSError):
+                pass
+        matches = []
+        root = self.info_class(self.target["hwnd"])
+        for index, info in enumerate(root.descendants(control_type=expected["type"])):
+            if index >= 600:
+                raise UnsupportedControl("Reviewed control search exceeded the safe limit.")
+            try:
+                control = self._eligible_wrapper(info)
+                if self.fingerprint(control) == expected:
+                    matches.append(control)
+            except (UnsupportedControl, RuntimeError, ValueError, OSError):
+                continue
+        if len(matches) != 1:
+            raise UnsupportedControl("The reviewed control changed or is no longer uniquely identifiable.")
+        return matches[0]
+
+    def _control(self, x, y, expected=None):
+        self.check_target()
+        if expected is not None:
+            return self._bound_control(x, y, expected)
         info = self.info_class.from_point(x, y)
         if info is None:
             raise UnsupportedControl("No accessible control at the reviewed point.")
@@ -161,13 +251,16 @@ class WindowActions:
                 "type": kind, "name": name[:160], "parents": tuple(parents),
                 "rectangle": (rect.left, rect.top, rect.right, rect.bottom), "pattern": pattern}
 
-    def bind(self, x, y):
-        return self.fingerprint(self._control(x, y))
+    def bind(self, x, y, expected=None):
+        binding = self.fingerprint(self._control(x, y, expected))
+        if expected is not None:
+            require_same_control(expected, binding)
+        return binding
 
     def click(self, x, y, *, stop, on_step=None, expected=None):
         if expected is None:
             raise UnsupportedControl("No reviewed accessibility identity.")
-        control = self._control(x, y)
+        control = self._control(x, y, expected)
         require_same_control(expected, self.fingerprint(control))
         if on_step:
             on_step(self.marker_point(x, y))
@@ -176,7 +269,7 @@ class WindowActions:
                 return False
         if stop.is_set():
             return False
-        control = self._control(x, y)
+        control = self._control(x, y, expected)
         self._check_control(control)
         require_same_control(expected, self.fingerprint(control))
         if stop.is_set():
@@ -242,3 +335,8 @@ def open_backend(target, source_size, logical_size):
         yield WindowActions(target, source_size, logical_size)
     finally:
         pythoncom.CoUninitialize()
+
+
+def read_control_catalog(target, source_size, logical_size):
+    with open_backend(target, source_size, logical_size) as backend:
+        return backend.catalog()

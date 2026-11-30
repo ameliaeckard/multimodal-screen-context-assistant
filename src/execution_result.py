@@ -21,7 +21,11 @@ def prepare_review(plan):
         with open_backend(plan["target"], plan["capture_size"], plan["logical_size"]) as backend:
             for i, step in enumerate(steps):
                 if step["kind"] == "click":
-                    binding = backend.bind(step["x"], step["y"])
+                    expected = plan.get("catalog_bindings", {}).get(i)
+                    if "catalog_bindings" in plan and expected is None:
+                        raise UnsupportedControl("Missing inventoried control identity.")
+                    binding = (backend.bind(step["x"], step["y"], expected=expected)
+                               if expected is not None else backend.bind(step["x"], step["y"]))
                     editing = i+1 < len(steps) and steps[i+1]["kind"] == "key"
                     if editing != (binding["type"] == "Edit"):
                         raise UnsupportedControl("Text replacement must target a writable Edit control.")
@@ -29,8 +33,11 @@ def prepare_review(plan):
     except Exception as exc:
         plan["steps"] = []
         plan["bindings"] = {}
-        plan["uncertainty"] = ("Cannot bind every action to a reviewed existing control (" +
-                               type(exc).__name__ + "). Reinspect or split into separate approved plans.")
+        # Only expose curated local errors; provider exceptions may contain private text.
+        detail = str(exc) if isinstance(exc, UnsupportedControl) else (
+            "Windows accessibility provider or COM initialization failed (" + type(exc).__name__ + ").")
+        plan["uncertainty"] = ("Cannot bind every action to a reviewed existing control. " +
+                               detail + " Reinspect or split into separate approved plans.")
         plan["proposal_status"] = "unsupported"
     return plan
 
