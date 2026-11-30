@@ -85,3 +85,14 @@ actually supported on the chosen desktop. A provider that cannot expose a
 reliable runtime ID must be treated as unsupported. Windows CI (if later
 added) would not substitute for a physical desktop, microphone, or real
 user-observed verification.
+
+
+## Presentation lifecycle checks (NOT RUN)
+
+| ID | Procedure | Expected | Status |
+|---|---|---|---|
+| P01 | Enable watch, ask at cursor, complete voice follow-up/sign-off | Watch pauses and resumes without restart or duplicate calls | NOT RUN |
+| P02 | Enable watch, propose harmless plan, cancel then repeat and approve | No automatic action; watcher resumes after review/verification and conversation | NOT RUN |
+| P03 | Revoke consent or click Stop watching while restart pending | No watcher restart or new uploads | NOT RUN |
+| P04 | Disconnect network during cursor question; clear memory/revoke consent before response | Sanitized error; stale result cannot alter a newer operation | NOT RUN |
+| P05 | Launch on actual macOS, grant permissions and use read-only voice/cursor question | Observe only if capture works; Windows action request clearly refused | NOT RUN |

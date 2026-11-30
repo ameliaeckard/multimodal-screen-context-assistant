@@ -211,3 +211,32 @@ interruptible exponential delays (2, 4, 8, 16 seconds, or a longer
 reasonable Retry-After); after five consecutive failures it stops.
 Long server retry delays stop monitoring for manual restart. Model
 errors are summarized without raw exception contents. No action is retried.
+
+
+## macOS observation (unverified compatibility)
+
+The same Tk application is intended to support read-only observation and
+cursor questions on macOS. Install Python 3 with Tk support, FFmpeg/ffprobe
+for recording analysis, and grant Screen Recording and Microphone access in
+System Settings > Privacy & Security to the launching terminal/Python app.
+Restart the launching application after changing OS permissions if required.
+
+```sh
+python3 -m pip install -r requirements.txt -r requirements-desktop.txt
+python3 desktop.py
+# Optional local voice:
+python3 -m pip install -r requirements-voice.txt
+export SCREEN_CONTEXT_VOSK_MODEL=/path/to/extracted-vosk-model
+python3 desktop.py
+```
+
+Local voice dependencies and Tk/Pillow capture require actual macOS testing.
+Windows UI Automation planning/execution is explicitly unavailable on macOS;
+click-through highlights and the blue cursor remain Windows-only. Observation
+uses a primary display and does not guarantee alignment across monitors.
+
+If Watch screen was enabled before a cursor question or reviewed action,
+Iris pauses the watcher and resumes after the operation/review and any active
+voice follow-up or pending edit offer finish. Stop watching or revoke consent
+to cancel the pending restart. A terminal watcher error stops rather than
+restarting indefinitely.

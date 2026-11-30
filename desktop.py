@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import queue
 import re
+import sys
 import tempfile
 import threading
 import time
@@ -274,6 +275,7 @@ class DesktopAgent:
         self.memory = SessionMemory()
         self.events: queue.Queue[tuple[str, Any]] = queue.Queue()
         self.watch_stop = threading.Event()
+        self.watch_requested = False
         self.watch_thread: threading.Thread | None = None
         self.busy = False
         self.consent = tk.BooleanVar(value=False)
@@ -532,7 +534,7 @@ class DesktopAgent:
                 self.voice_button.configure(text='Voice: off')
             self.speaker.stop()
             self.voice_label.set('Voice off')
-        if self.watching:
+        if self.watching or getattr(self, 'watch_requested', False):
             self.stop_watching()
         self.overlay.dismiss()
         self.status.set('Permission withdrawn. An already-started request may finish; no new request is allowed.')
@@ -552,7 +554,7 @@ class DesktopAgent:
         return key, (self.model_name.get().strip() or UI_DEFAULT_MODEL), self.permission
 
     def toggle_watch(self) -> None:
-        if self.watching:
+        if self.watching or self.watch_requested:
             self.stop_watching()
             return
         if self.busy or self.review_dialog is not None or (self.watch_thread and self.watch_thread.is_alive()):
@@ -563,6 +565,10 @@ class DesktopAgent:
             return
         self._invalidate_speech()
         self.pending_offer_at = 0.0
+        self.watch_requested = True
+        self._start_watching(settings)
+
+    def _start_watching(self, settings):
         self.watch_stop.clear()
         self.watch_generation += 1
         self.watch_button.configure(text='Stop watching')
@@ -571,10 +577,36 @@ class DesktopAgent:
         self.watch_thread.start()
 
     def stop_watching(self) -> None:
+        self.watch_requested = False
         self.watch_stop.set()
         self.watch_generation += 1
         self.watch_button.configure(text='Watch screen')
         self.status.set('Stopped. No new screenshots will be captured.')
+
+    def _pause_watching(self):
+        """Keep explicit watch intent while a foreground operation owns capture."""
+        if self.watching:
+            self.stop_watching()
+            self.watch_requested = True
+            self.watch_button.configure(text='Stop watching (paused)')
+
+    def _maybe_resume_watch(self):
+        if not getattr(self, 'watch_requested', False):
+            return
+        if (self.closed or self.busy or self.review_dialog is not None
+                or self.prepare_after_speech or self.speaker.speaking
+                or self.watching or (self.watch_thread and self.watch_thread.is_alive())):
+            return
+        # Keep the current answer/offer intact while the user is still talking.
+        if offer_is_live(self.pending_offer_at):
+            return
+        if self.voice and self.voice.running and self.voice.detector.until > time.monotonic():
+            return
+        settings = self._settings()
+        if settings is None:
+            self.stop_watching()
+            return
+        self._start_watching(settings)
 
     def _watch_worker(self, key: str, model: str, permission: CapturePermission, generation: int) -> None:
         try:
@@ -707,7 +739,7 @@ class DesktopAgent:
             self.status.set('Another analysis or action is already running.')
             return
         if self.watching:
-            self.stop_watching()
+            self._pause_watching()
         settings = self._settings()
         if settings is None:
             if self.voice and self.voice.running:
@@ -769,7 +801,7 @@ class DesktopAgent:
                 result['voice_turn'] = from_voice
                 self.events.put(('guarded_result', (permission, operation, result)))
             except Exception as exc:
-                self.events.put(('error', f'Question failed: {type(exc).__name__}: {exc}'))
+                self.events.put(('guarded_error', (permission, operation, classify_failure(exc).message)))
         threading.Thread(target=worker, daemon=True).start()
 
     def toggle_voice(self) -> None:
@@ -827,6 +859,9 @@ class DesktopAgent:
         ttk.Button(window, text='Clear all session memory', command=clear).pack(pady=(0, 10))
 
     def propose_plan(self) -> None:
+        if sys.platform != 'win32':
+            self.status.set('Reviewed computer actions require Windows UI Automation. Read-only analysis remains available.')
+            return
         if not self.last_result:
             self.status.set('Observe or ask about an issue first.')
             return
@@ -834,7 +869,7 @@ class DesktopAgent:
             self.status.set('Finish the current operation first.')
             return
         if self.watching:
-            self.stop_watching()
+            self._pause_watching()
         settings = self._settings()
         if settings is None:
             return
@@ -1166,7 +1201,8 @@ class DesktopAgent:
     def _show_result(self, data: dict[str, Any]) -> None:
         self.memory.record(data)
         self.last_result = data
-        offering = is_edit_offer_warranted(data, explicit_goal=self.memory.graph().get('explicit_goal', ''))
+        offering = (sys.platform == 'win32' and
+                    is_edit_offer_warranted(data, explicit_goal=self.memory.graph().get('explicit_goal', '')))
         answer = (data.get('reply') or data.get('explanation')
                   or data.get('fix') or 'I cannot confirm what is wrong from this view.')
         self.memory.record_exchange(data.get('user_question', ''), answer, observation=data.get('evidence', ''))
@@ -1315,6 +1351,7 @@ class DesktopAgent:
                 if grant is not self.permission or generation != self.watch_generation:
                     continue
                 self.watch_stop.set()
+                self.watch_requested = False
                 self.watch_button.configure(text='Watch screen')
             elif kind == 'status' and self.watching:
                 self.status.set(str(value))
@@ -1369,7 +1406,7 @@ class DesktopAgent:
                     self.prepare_after_speech = False
                     self.root.after(0, lambda g=grant, gen=generation: self.propose_plan() if g.active and gen == self.speech_generation else None)
                 elif self.voice and self.voice.running:
-                    self.voice.resume(follow_up=True)
+                    self._resume_voice_when_quiet(follow_up=True)
                     self.voice_label.set('Waiting for plan approval...' if self.pending_plan
                                          else 'Listening for follow-up...')
                 else:
@@ -1410,6 +1447,7 @@ class DesktopAgent:
         if self.closed:
             return
         self._refresh_capture_mask()
+        self._maybe_resume_watch()
         self.root.after(200, self._poll)
 
     def close(self) -> None:
@@ -1430,12 +1468,13 @@ class DesktopAgent:
 
 def main() -> None:
     root = tk.Tk()
-    DesktopAgent(root)
+    agent = DesktopAgent(root)
     try:
         root.mainloop()
     except KeyboardInterrupt:
-        # Ctrl+C in the terminal is a normal request to stop the GUI.
-        pass
+        # Use the same revocation and resource cleanup as window close.
+        if not agent.closed:
+            agent.close()
 
 
 if __name__ == '__main__':
