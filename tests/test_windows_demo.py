@@ -68,8 +68,9 @@ def test_native_directory_repair(native_window):
     assert "READY: configuration is valid." in status_text()
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Requires headed Edge on Windows")
-def test_browser_form_repair():
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires a Windows browser")
+@pytest.mark.parametrize("channel", ["msedge", "chrome"])
+def test_browser_form_repair(channel):
     """Browser automation supplies the fixture and an independent DOM assertion only."""
     import uuid
     sync_playwright = pytest.importorskip("playwright.sync_api").sync_playwright
@@ -79,8 +80,8 @@ def test_browser_form_repair():
 
     configure_windows_dpi()
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="msedge", headless=False,
-                                     args=["--force-renderer-accessibility"])
+        browser = pw.chromium.launch(channel=channel, headless=False,
+                                     ignore_default_args=["--force-renderer-accessibility"])
         try:
             page = browser.new_page(viewport={"width": 800, "height": 600})
             page.goto((Path(__file__).resolve().parents[1] / "tools/demo_form.html").as_uri())

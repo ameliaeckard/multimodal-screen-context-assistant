@@ -78,6 +78,7 @@ class WindowActions:
         self.selected_binding = None
         self.replace_all = False
         self.check_target()
+        self.web_window = self.gui.GetClassName(target["hwnd"]).startswith("Chrome_WidgetWin_")
         from pywinauto.uia_element_info import UIAElementInfo
         from pywinauto.controls.uiawrapper import UIAWrapper
         from pywinauto.uia_defines import IUIA, NoPatternInterfaceError
@@ -129,15 +130,33 @@ class WindowActions:
     def _target_elements(self):
         # Search only the reviewed native window, never the entire desktop.
         root = self.info_class(self.target["hwnd"])
+        if getattr(self, "web_window", False):
+            # A cold Chromium provider may initially expose only browser chrome.
+            # Wait for page content instead of offering to edit the address bar.
+            deadline = time.monotonic() + 3
+            while True:
+                self.check_target()
+                pages = [doc for doc in root.descendants(control_type="Document")
+                         if doc.visible]
+                if pages:
+                    break
+                if time.monotonic() >= deadline:
+                    raise UnsupportedControl("The browser did not expose a visible page document. "
+                                             "Keep the intended tab in front on the primary display and inspect again.")
+                time.sleep(0.15)
+        else:
+            pages = [root]
         # Toggle is a pattern, not a registered UIA control type.
         available = SUPPORTED_TYPES.intersection(self.known_types)
-        for kind in sorted(available):
-            try:
-                elements = root.descendants(control_type=kind)
-            except self.provider_errors as exc:
-                print(f"[Iris UIA] inventory skipped {kind}: {type(exc).__name__}", flush=True)
-                continue
-            yield from elements
+        # Dense pages can exhaust the inventory limit on toolbar buttons alone.
+        for kind in sorted(available, key=lambda kind: (kind != "Edit", kind)):
+            for page in pages:
+                try:
+                    elements = page.descendants(control_type=kind)
+                except self.provider_errors as exc:
+                    print(f"[Iris UIA] inventory skipped {kind}: {type(exc).__name__}", flush=True)
+                    continue
+                yield from elements
 
     def catalog(self):
         """Read-only inventory of supported visible controls and exact bindings."""

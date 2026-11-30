@@ -168,3 +168,22 @@ def test_delayed_provider_readback_never_repeats_write(monkeypatch):
     monkeypatch.setattr("src.window_actions.time.sleep", lambda seconds: None)
     backend.type("new")
     assert value.writes == ["new"] and not backend.replace_all
+
+
+def test_cold_web_window_waits_for_page_and_prioritizes_its_fields(monkeypatch):
+    window = WindowActions.__new__(WindowActions)
+    window.target = {"hwnd": 42}
+    window.web_window = True
+    window.check_target = lambda: None
+    window.known_types = {"Edit", "Button"}
+    window.provider_errors = (RuntimeError,)
+    page = SimpleNamespace(visible=True, descendants=lambda control_type: [control_type])
+    attempts = iter([[], [page]])
+
+    def descendants(control_type):
+        assert control_type == "Document", "Browser chrome must stay out of page proposals"
+        return next(attempts)
+
+    window.info_class = lambda hwnd: SimpleNamespace(descendants=descendants)
+    monkeypatch.setattr("src.window_actions.time.sleep", lambda delay: None)
+    assert list(window._target_elements()) == ["Edit", "Button"]

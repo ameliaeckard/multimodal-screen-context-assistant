@@ -52,3 +52,9 @@ py -3.11 -m pytest -v tests/test_windows_demo.py
 On macOS, use Python with Tk and install `requirements-desktop.txt`. Screen capture and microphone access require the corresponding macOS permissions. Windows provides the reviewed control backend. Physical macOS compatibility remains unverified.
 
 Use the [manual testing protocol](docs/MANUAL_TESTING.md) for voice, DPI, STOP and task-switching trials. See the [release assessment](docs/FINAL_STATUS.md), [platform limits](docs/LIMITATIONS.md) and [evaluation guide](evaluation/README.md).
+
+### Troubleshooting a browser page
+
+On Windows, keep the intended tab visible on the primary display. Point at the field and ask for the complete replacement value. On Chromium windows Iris looks inside the accessible page document and gives writable fields priority when a page has many buttons. The address bar belongs to the browser interface and is excluded. A canvas editor, protected field, or partially visible code buffer may have no supported whole-field replacement. The local browser fixture in the demo section helps distinguish a page-specific limitation from a setup problem.
+
+When investigating a visible problem, Iris can also list up to three other issues affecting the same task, with evidence and likely impact. These findings appear in the results panel. Ask for a particular correction to include it in a reviewed edit.

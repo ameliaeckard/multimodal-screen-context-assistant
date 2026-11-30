@@ -288,3 +288,10 @@ def test_user_request_takes_priority_over_stale_errors():
     assert "LATEST EXPLICIT REQUEST" in system_prompt
     assert "Turn this program into multiplication" in user_prompt
     assert "old terminal error" in system_prompt
+
+
+def test_secondary_findings_require_evidence_and_impact():
+    rows = [{"evidence": "Batch size is highlighted", "impact": "Validation will still fail"}]
+    report = parse_response(json.dumps({"related_issues": [None, {}, *rows, *rows]}))
+    assert report["related_issues"] == rows
+    assert parse_response("{}")["related_issues"] == []

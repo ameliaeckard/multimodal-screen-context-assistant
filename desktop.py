@@ -25,7 +25,7 @@ from src.visual_focus import focused_capture, external_pointer
 from src.computer_use import request_plan, describe_step
 from src.execution_result import prepare_review, initial_result, execute_reviewed, verify_execution, outcome_label
 from src.api_recovery import classify_failure
-from src.window_actions import snapshot_target, read_control_catalog, configure_windows_dpi
+from src.window_actions import UnsupportedControl, snapshot_target, read_control_catalog, configure_windows_dpi
 from src.skills import load_skill
 from src.interaction_flow import (
     GOAL_VERBS, normalized_phrase,
@@ -82,13 +82,17 @@ suggesting changes. Do not invent a missing variable, traceback, or output.
 For video, use timestamps to explain what changed, and do not invent events between frames.
 If there is no clear issue, say no issue confirmed, not that the program is correct.
 If a question asks to transform or change something, compare the CURRENT visible state with the user's desired result. Prioritize the user goal over previous issue memory. Never assume a visible old terminal error still describes current code; suggest rerunning when needed. When an image is labeled cursor-focused, use it to identify what 'this' refers to.
+For a troubleshooting question, inspect the full screen as well as the pointed region. Answer the requested problem first.
+Report up to three additional distinct, visible issues that could affect the same task. For each give its visible evidence and likely impact.
+Use an empty related_issues array when none are supported, the question is unrelated to troubleshooting, or evidence is insufficient.
+Keep fix scoped to the requested problem. Additional findings are informational until the user requests a change.
 Make the reply friendly, direct and conversational, suitable for speaking aloud. Do not answer a different question just because an old error is visible.
 Return a JSON object with exactly these keys:
 status ('issue', 'possible', 'no_issue', or 'uncertain'),
 screen_text (verbatim visible text), code (Python code if fully legible, else ''),
 evidence (specific observed text or screen state, including time when video),
 explanation (a concise diagnosis, if supported), reply (short, direct answer to the current user question or ''), fix (one concrete next step, or ''),
-uncertainty (relevant limitations), observations (array of {time, description} for video), task (brief inferred user goal or ''), application (visible application or ''), region ([left,top,right,bottom] in 0..1000 coordinates, or null).
+related_issues (array of {evidence, impact}), uncertainty (relevant limitations), observations (array of {time, description} for video), task (brief inferred user goal or ''), application (visible application or ''), region ([left,top,right,bottom] in 0..1000 coordinates, or null).
 Describe the observed issue and proposed correction. The desktop manages planning and approval.
 Do not promise to prepare, execute, or verify actions in the conversational reply. No Markdown outside JSON."""
 
@@ -102,6 +106,19 @@ def parse_response(raw: str) -> dict[str, Any]:
         output[key] = value.get(key) if isinstance(value.get(key), str) else ''
     status = value.get('status', 'uncertain')
     output['status'] = status if isinstance(status, str) and status in {'issue', 'possible', 'no_issue', 'uncertain'} else 'uncertain'
+    output['related_issues'] = []
+    related = value.get('related_issues')
+    if isinstance(related, list):
+        for item in related:
+            if not isinstance(item, dict):
+                continue
+            evidence, impact = item.get('evidence'), item.get('impact')
+            if all(isinstance(v, str) and v.strip() for v in (evidence, impact)):
+                finding = {'evidence': evidence.strip()[:220], 'impact': impact.strip()[:220]}
+                if finding not in output['related_issues']:
+                    output['related_issues'].append(finding)
+            if len(output['related_issues']) == 3:
+                break
     raw_observations = value.get('observations', [])
     for field in ('task', 'application'):
         output[field] = str(value.get(field, ''))[:160] if isinstance(value.get(field), str) else ''
@@ -1022,7 +1039,9 @@ class DesktopAgent:
                 self.events.put(('guarded_plan', (permission, operation, plan)))
             except Exception as exc:
                 message = classify_failure(exc).message
-                if isinstance(exc, RuntimeError):
+                if isinstance(exc, UnsupportedControl):
+                    message = str(exc)
+                elif isinstance(exc, RuntimeError):
                     message = 'The target or accessibility provider could not be validated. Keep the intended application visible and try again.'
                 # Do not expose exception payloads, model outputs or screen contents.
                 import traceback
@@ -1303,6 +1322,9 @@ class DesktopAgent:
                     is_edit_offer_warranted(data, explicit_goal=self.memory.explicit_goal))
         answer = (data.get('reply') or data.get('explanation')
                   or data.get('fix') or 'I cannot confirm what is wrong from this view.')
+        related = data.get('related_issues', [])
+        if related and data.get('user_question'):
+            answer += ' I also noticed ' + related[0]['evidence']
         self.memory.record_exchange(data.get('user_question', ''), answer, observation=data.get('evidence', ''))
         if offering and (data.get('voice_turn') or GOAL_VERBS.search(data['user_question'])):
             # Start planning independently of the narration worker.
@@ -1364,6 +1386,9 @@ class DesktopAgent:
             lines.append('Interpretation:\n' + data['explanation'])
         if data['fix']:
             lines.append('Next step:\n' + data['fix'])
+        if related:
+            lines.append('Other issues affecting this task:\n' + '\n'.join(
+                '• ' + item['evidence'] + ' — ' + item['impact'] for item in related))
         if data['uncertainty']:
             lines.append('Uncertainty:\n' + data['uncertainty'])
         if data.get('observations'):
