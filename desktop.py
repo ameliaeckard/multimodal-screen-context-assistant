@@ -313,7 +313,7 @@ class DesktopAgent:
             if self.listener is None or not self.listener.is_alive():
                 self.listener = keyboard.GlobalHotKeys({
                     '<ctrl>+<alt>+<shift>+s': self.stop.set,
-                    '<ctrl>+<alt>+<shift>+enter': self.approve.set,
+                    '<ctrl>+<alt>+<shift>+<enter>': self.approve.set,
                 })
                 self.listener.start()
             if not self.listener.is_alive():
