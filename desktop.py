@@ -28,6 +28,7 @@ from src.api_recovery import classify_failure
 from src.window_actions import snapshot_target, read_control_catalog, configure_windows_dpi
 from src.skills import load_skill
 from src.interaction_flow import (
+    GOAL_VERBS, normalized_phrase,
     is_affirmative, is_negative, is_edit_offer_warranted, with_edit_offer,
     offer_is_live, is_explicit_approval,
 )
@@ -307,8 +308,7 @@ class DesktopAgent:
         self.review_dialog: tk.Toplevel | None = None
         self.pending_plan: dict[str, Any] | None = None
         self.reviewed_plan_since = 0.0
-        self.prepare_after_speech = False
-        self.speech_start_pending = False
+        self.plan_requested = False
         self.pending_offer_at = 0.0
         self.closed = False
         self.speech_generation = 0
@@ -463,15 +463,13 @@ class DesktopAgent:
 
     def _invalidate_speech(self):
         self.speech_generation += 1
-        self.prepare_after_speech = False
-        self.speech_start_pending = False
+        self.plan_requested = False
         self.speaker.stop()
 
     def _speak_current(self, message):
         self.speech_generation += 1
         generation = self.speech_generation
         permission = self.permission
-        self.speech_start_pending = True
         def begin():
             if self.closed or generation != self.speech_generation or not permission.active:
                 return
@@ -479,27 +477,24 @@ class DesktopAgent:
                 self.speaker.stop()
                 self.root.after(100, begin)
                 return
-            self.speech_start_pending = False
             self.speaker.on_status = lambda message: self.events.put(('speech_status', (permission, generation, message)))
             self.speaker.speak(message, lambda: self.events.put(('speech_done', (permission, generation))))
         begin()
 
     def _maybe_prepare_plan(self):
-        """Drain a pending offer once the foreground turn and speech are idle.
+        """Start the requested review as soon as the foreground turn is idle.
 
         Speech callbacks may arrive early, late or not at all. The Tk poll
         owns this transition; a spoken offer is never an execution approval.
         """
-        if not getattr(self, 'prepare_after_speech', False):
+        if not getattr(self, 'plan_requested', False):
             return
         if self.closed or not self.permission.active:
-            self.prepare_after_speech = False
+            self.plan_requested = False
             return
         if self.busy or self.review_dialog is not None:
             return
-        if self.speaker.speaking or getattr(self, 'speech_start_pending', False):
-            return
-        self.prepare_after_speech = False
+        self.plan_requested = False
         self.propose_plan()
 
     def _refresh_prepare_button(self):
@@ -632,7 +627,7 @@ class DesktopAgent:
         if not getattr(self, 'watch_requested', False):
             return
         if (self.closed or self.busy or self.review_dialog is not None
-                or self.prepare_after_speech or self.speaker.speaking
+                or self.plan_requested or self.speaker.speaking
                 or self.watching or (self.watch_thread and self.watch_thread.is_alive())):
             return
         # Keep the current answer/offer intact while the user is still talking.
@@ -770,6 +765,9 @@ class DesktopAgent:
         question = self.query_text.get().strip() or "This doesn't look right. Can you investigate here?"
         if self._handle_review_response(question):
             return
+        if offer_is_live(self.pending_offer_at) and is_affirmative(question):
+            self.propose_plan()
+            return
         self._ask_at_cursor(question)
 
     def _ask_at_cursor(self, question: str, *, from_voice: bool = False) -> None:
@@ -867,10 +865,13 @@ class DesktopAgent:
         grant = self.permission
         self.voice_generation += 1
         generation = self.voice_generation
-        self.voice = VoiceListener(
-            lambda question: self.events.put(('voice_question', (grant, generation, question))),
+        def queue_question(question):
+            self.events.put(('voice_question', (grant, generation, (listener.utterance_started, question))))
+        listener = VoiceListener(
+            queue_question,
             lambda status: self.events.put(('voice_status', (grant, generation, status))),
             on_end=lambda: self.events.put(('voice_ended', (grant, generation, None))))
+        self.voice = listener
         try:
             self.voice.start()
         except Exception as exc:
@@ -881,9 +882,9 @@ class DesktopAgent:
 
     def stop_speaking(self) -> None:
         # Skipping narration must not discard an already requested review.
-        pending = self.prepare_after_speech
+        pending = self.plan_requested
         self._invalidate_speech()
-        self.prepare_after_speech = pending
+        self.plan_requested = pending
         if pending:
             self.status.set('Preparing changes after speech stops...')
         else:
@@ -922,10 +923,9 @@ class DesktopAgent:
         settings = self._settings()
         if settings is None:
             return
-        self._invalidate_speech()
         self.plan_settings = settings
         self.pending_offer_at = 0.0
-        self.prepare_after_speech = False
+        self.plan_requested = False
         if self.voice and self.voice.running:
             self.voice.suspend()
             self.voice_label.set('Preparing plan...')
@@ -975,8 +975,8 @@ class DesktopAgent:
         goal = graph.get('explicit_goal', '')
         request = (self.last_result or {}).get('user_question', '')
         observation = (self.last_result or {}).get('fix', '') or (self.last_result or {}).get('evidence', '')
-        issue = ("User goal: " + goal + "\nLatest request: " + request
-                 + "\nSuggested correction: " + observation)[:900]
+        issue = ("Latest request: " + request[:900] + "\nSuggested correction: " + observation[:450]
+                 + "\nUser goal: " + goal[:350])
 
         mask = self.overlay.cover_boxes()
         context = self.memory.context(issue, workspace=str(target['pid']) + ':' + str(target['hwnd']))
@@ -1097,7 +1097,7 @@ class DesktopAgent:
         """The only voice route to execute a plan is through a visible review."""
         if not self.review_dialog or not self.review_dialog.winfo_exists():
             return False
-        if self.pending_plan is None:
+        if self.pending_plan is None and is_explicit_approval(utterance):
             self.cancel_review()
             return True
         if is_explicit_approval(utterance):
@@ -1107,7 +1107,7 @@ class DesktopAgent:
             self.cancel_review()
             return True
         if (re.search(r"(?i)\b(?:actually|also|instead|change|remove|add|revise|modify)\b", utterance)
-                and not re.search(r"(?i)\b(?:do not|don't|dont|never)\b", utterance)):
+                and not normalized_phrase(utterance).startswith("yes ")):
             self.revise_review(utterance)
             return True
         self.status.set('Please review the displayed plan. Say yes or no, or use the buttons.')
@@ -1122,9 +1122,12 @@ class DesktopAgent:
             self.status.set('Describe how to adjust the proposed plan.')
             return
         previous = (self.last_result or {}).get('user_question', '')
+        revised = previous + '\nRevised instructions: ' + update
+        if len(revised) > 900:
+            self.status.set('The revised request exceeds 900 characters. Shorten it before review.')
+            return
         self.cancel_review()
-        self.last_result = dict(self.last_result or {},
-                                user_question=(previous + '\nRevised instructions: ' + update)[:900])
+        self.last_result = dict(self.last_result or {}, user_question=revised)
         self.memory.note_user_goal(self.last_result['user_question'])
         self.propose_plan()
 
@@ -1292,10 +1295,9 @@ class DesktopAgent:
         answer = (data.get('reply') or data.get('explanation')
                   or data.get('fix') or 'I cannot confirm what is wrong from this view.')
         self.memory.record_exchange(data.get('user_question', ''), answer, observation=data.get('evidence', ''))
-        if offering and data.get('voice_turn') and self.voice and self.voice.running:
-            # Prepare the plan after speaking, then ask for a single yes
-            # when the complete plan is on-screen for review.
-            self.prepare_after_speech = True
+        if offering and (data.get('voice_turn') or GOAL_VERBS.search(data['user_question'])):
+            # Start planning independently of the narration worker.
+            self.plan_requested = True
             self.pending_offer_at = 0.0
             answer += " I will prepare the changes for your review."
         elif offering:
@@ -1309,7 +1311,7 @@ class DesktopAgent:
                 self.voice_label.set('Speaking...')
                 self._speak_current(speech)
             else:
-                if self.prepare_after_speech:
+                if self.plan_requested:
                     self.voice_label.set('Preparing plan...')
                 else:
                     self.voice.resume(follow_up=True)
@@ -1363,7 +1365,7 @@ class DesktopAgent:
         if data.get('audio_warning'):
             lines.append(data['audio_warning'])
         self._set_text(self.findings, '\n\n'.join(lines) or 'No specific problem confirmed from this evidence.')
-        self.status.set('Preparing a plan for review after the response...' if self.prepare_after_speech
+        self.status.set('Preparing a plan for review...' if self.plan_requested
                         else 'Observation finished. Select Prepare changes to review a correction.')
 
     def _refresh_capture_mask(self) -> None:
@@ -1444,7 +1446,10 @@ class DesktopAgent:
             elif kind == 'voice_question':
                 if not self.voice or not self.voice.running or not self.permission.active:
                     continue
-                utterance = str(value)
+                started, utterance = value
+                if self.review_dialog and started < self.reviewed_plan_since:
+                    self._resume_voice_when_quiet()
+                    continue
                 if self._handle_review_response(utterance):
                     pass
                 elif offer_is_live(self.pending_offer_at) and is_affirmative(utterance):
@@ -1488,7 +1493,7 @@ class DesktopAgent:
                     # Never start microphone recognition during GUI automation
                     # or while a screen/plan request is in progress.
                     pass
-                elif self.prepare_after_speech:
+                elif self.plan_requested:
                     # Do not consume the offer here: the poll drains it when idle.
                     self.voice_label.set('Preparing plan...')
                 elif self.voice and self.voice.running:

@@ -119,10 +119,11 @@ def execute_reviewed(plan, *, stop, on_step=None):
 def verify_execution(result, screenshot, client, *, model):
     """Use the approved intent and actual step outcomes, never issue new actions."""
     payload = {"plan_id": result["plan_id"], "original_request": result["original_request"],
-               "expected_outcome": result["expected_outcome"], "target": result["target"],
+               "expected_outcome": result["expected_outcome"], "target": {"title": result["target"].get("title", "")},
                "status": result["status"], "approved_steps": result["approved_steps"],
                "completed_steps": result["completed_steps"], "failure_reason": result["failure_reason"],
-               "interrupted": result["interrupted"], "steps": result["steps"]}
+               "interrupted": result["interrupted"], "steps": [{k: row[k] for k in ("index", "action", "status")}
+                                                        for row in result["steps"]]}
     response = client.chat.completions.create(model=model, max_completion_tokens=700,
         response_format={"type": "json_object"}, messages=[
         {"role": "system", "content": "Verify the visible outcome against the approved expected outcome. "

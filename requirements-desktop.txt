@@ -1,4 +1,3 @@
-openai>=1.60,<3
-Pillow>=10.0
+-r requirements-common.txt
 pywinauto>=0.6.8,<0.7; sys_platform == "win32"
 pywin32>=306; sys_platform == "win32"

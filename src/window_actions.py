@@ -6,6 +6,7 @@ directly. Unsupported controls fail closed; there is no physical-input fallback.
 from __future__ import annotations
 
 from contextlib import contextmanager
+import hashlib
 import os
 import re
 import sys
@@ -239,14 +240,20 @@ class WindowActions:
             if pattern == "value" and interface.CurrentIsReadOnly:
                 raise UnsupportedControl("The reviewed field is read-only.")
         except self.no_pattern as exc:
-            if kind != "Button":
+            if kind == "Edit":
+                # Older providers may offer a writable MSAA text role through UIA.
+                # Never try another writer after an attempted edit.
+                self.edit_interface(control, "legacy")
+                pattern = "legacy"
+            elif kind != "Button":
                 raise UnsupportedControl("The required accessibility pattern is unavailable.") from exc
-            # A UIA Button can implement Toggle instead of Invoke.
-            try:
-                control.iface_toggle
-                pattern = "toggle"
-            except self.no_pattern as toggle_exc:
-                raise UnsupportedControl("The required button pattern is unavailable.") from toggle_exc
+            else:
+                # A UIA Button can implement Toggle instead of Invoke.
+                try:
+                    control.iface_toggle
+                    pattern = "toggle"
+                except self.no_pattern as toggle_exc:
+                    raise UnsupportedControl("The required button pattern is unavailable.") from toggle_exc
         name = str(info.name or "")
         if re.search(r"\b(delete|erase|purchase|pay|send|password|reset|shutdown|uninstall)\b", name, re.I):
             raise UnsupportedControl("Potentially destructive or sensitive control refused.")
@@ -264,7 +271,11 @@ class WindowActions:
             if parent.handle == self.target["hwnd"]:
                 break
             parent = parent.parent
-        return {"runtime_id": runtime_id, "handle": int(info.handle or 0),
+        edit_state = {}
+        if kind == "Edit":
+            current = self.edit_interface(control, pattern).CurrentValue
+            edit_state["value_digest"] = hashlib.sha256((current or "").encode("utf-8")).hexdigest()
+        return {**edit_state, "runtime_id": runtime_id, "handle": int(info.handle or 0),
                 "process_id": int(info.process_id), "automation_id": str(info.automation_id or ""),
                 "type": kind, "name": name[:160], "parents": tuple(parents),
                 "rectangle": (rect.left, rect.top, rect.right, rect.bottom), "pattern": pattern}
@@ -297,12 +308,6 @@ class WindowActions:
         self.selected_binding = None
         self.replace_all = False
         if kind == "Edit":
-            try:
-                value = control.iface_value
-            except self.no_pattern as exc:
-                raise RuntimeError("This editor does not support direct text replacement.") from exc
-            if value.CurrentIsReadOnly:
-                raise RuntimeError("The selected field is read-only.")
             # Select an edit target without moving the user's caret or focus.
             self.selected = control
             self.selected_binding = expected
@@ -313,8 +318,6 @@ class WindowActions:
                 control.iface_toggle.Toggle()
             elif kind in {"RadioButton", "ListItem", "DataItem"}:
                 control.iface_selection_item.Select()
-            elif kind == "ComboBox":
-                raise RuntimeError("Direct combo-box editing is not supported.")
             else:
                 control.iface_invoke.Invoke()
         except self.no_pattern as exc:
@@ -329,14 +332,30 @@ class WindowActions:
         # Semantic select-all for Iris only: do not send global keyboard input.
         self.replace_all = True
 
+    def edit_interface(self, control, pattern):
+        if pattern == "value":
+            interface = control.iface_value
+            if interface.CurrentIsReadOnly:
+                raise UnsupportedControl("The reviewed field is read-only.")
+        elif pattern == "legacy":
+            try:
+                from pywinauto.uia_defines import get_elem_interface
+                interface = get_elem_interface(control.element_info.element, "LegacyIAccessible")
+            except self.no_pattern as exc:
+                raise UnsupportedControl("The field has no supported text interface.") from exc
+            # MSAA ROLE_SYSTEM_TEXT, and UNAVAILABLE | READONLY | PROTECTED.
+            if interface.CurrentRole != 0x2a or interface.CurrentState & 0x20000041:
+                raise UnsupportedControl("The reviewed legacy text field is unavailable or protected.")
+        else:
+            raise UnsupportedControl("Unknown reviewed field interface.")
+        return interface
+
     def type(self, text):
         if self.selected is None or not self.replace_all:
             raise RuntimeError("Direct typing requires an approved field click and ctrl+a first.")
         self._check_control(self.selected)
         require_same_control(self.selected_binding, self.fingerprint(self.selected))
-        value = self.selected.iface_value
-        if value.CurrentIsReadOnly:
-            raise RuntimeError("The selected field is read-only.")
+        value = self.edit_interface(self.selected, self.selected_binding["pattern"])
         value.SetValue(text)
         if value.CurrentValue != text:
             raise RuntimeError("The application did not confirm the requested field value.")

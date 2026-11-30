@@ -1,4 +1,5 @@
 # Local-only synthetic form using standard Windows Forms controls.
+param([ValidateSet("valid", "directory", "missing", "format", "disabled")][string]$Scenario = "valid")
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -90,6 +91,6 @@ $export=New-DemoButton "Export synthetic log" 20 446; $export.Add_Click({
     }
     $dialog.Dispose()
 })
-Validate-Demo "initial"
+Set-DemoScenario $Scenario
 [void]$form.ShowDialog()
 $form.Dispose()

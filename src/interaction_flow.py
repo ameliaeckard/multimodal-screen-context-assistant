@@ -40,7 +40,8 @@ def is_affirmative(text: str) -> bool:
 def is_explicit_approval(text: str) -> bool:
     """Reject conversational acknowledgements as authorization to execute."""
     return normalized_phrase(text) in {
-        "yes", "yes please", "yes do it", "yes go ahead", "i approve",
+        "yes", "yes please", "yes do it", "yes go ahead", "yes make those changes",
+        "yes make the changes", "i approve",
         "approve", "i confirm", "apply the changes", "make the changes",
     }
 

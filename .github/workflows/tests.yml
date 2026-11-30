@@ -26,3 +26,13 @@ jobs:
           name: pytest-report
           path: test-results.xml
           if-no-files-found: warn
+  windows-demo:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install -r requirements-desktop.txt pytest
+      - run: python -m pytest -v tests/test_windows_demo.py

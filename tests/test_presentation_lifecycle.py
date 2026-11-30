@@ -9,7 +9,7 @@ from src.capture_permission import CapturePermission
 
 def make_agent():
     agent = desktop.DesktopAgent.__new__(desktop.DesktopAgent)
-    agent.closed = agent.busy = agent.prepare_after_speech = False
+    agent.closed = agent.busy = agent.plan_requested = False
     agent.watch_requested = True
     agent.watch_stop = Event()
     agent.watch_generation = 0

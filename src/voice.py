@@ -81,6 +81,7 @@ class VoiceListener:
         self.on_end = on_end or (lambda: None)
         self.model_dir = model_dir or os.getenv("SCREEN_CONTEXT_VOSK_MODEL", "")
         self.wake_phrase = wake_phrase or os.getenv("SCREEN_CONTEXT_WAKE_WORD", "iris")
+        self.utterance_started = 0.0
         self.detector = WakePhrase(self.wake_phrase)
         self.stop_event = threading.Event()
         self.paused = threading.Event()
@@ -131,6 +132,7 @@ class VoiceListener:
             with sd.RawInputStream(samplerate=16000, channels=1, dtype="int16",
                                    blocksize=4000) as stream:
                 while not self.stop_event.is_set():
+                    block_started = time.monotonic()
                     audio, overflow = stream.read(4000)
                     if self.stop_event.is_set():
                         break
@@ -141,9 +143,12 @@ class VoiceListener:
                         # Discard partial speech from before the pause.
                         recognizer = KaldiRecognizer(model, 16000)
                         was_paused = False
+                        self.utterance_started = 0.0
                         continue
                     if overflow:
                         continue
+                    if not self.utterance_started:
+                        self.utterance_started = block_started
                     if recognizer.AcceptWaveform(bytes(audio)):
                         utterance = json.loads(recognizer.Result()).get("text", "")
                         question = self.detector.feed(utterance)
@@ -154,6 +159,7 @@ class VoiceListener:
                             # Suspend before queueing: avoids a second request while working.
                             self.suspend()
                             self.on_question(question)
+                        self.utterance_started = 0.0
         except Exception as exc:
             self.stop_event.set()
             self.on_status(f"Voice listener stopped: {type(exc).__name__}. Check microphone and Vosk model configuration.")

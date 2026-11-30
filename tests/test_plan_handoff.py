@@ -10,8 +10,7 @@ def make_agent():
     agent.closed = False
     agent.busy = False
     agent.review_dialog = None
-    agent.prepare_after_speech = True
-    agent.speech_start_pending = False
+    agent.plan_requested = True
     agent.permission = CapturePermission()
     agent.speech_generation = 1
     agent.speaker = SimpleNamespace(speaking=False, stop=lambda: None)
@@ -37,22 +36,17 @@ def test_completion_during_busy_turn_is_not_lost():
     agent.busy = True
     agent.events.put(("speech_done", (agent.permission, 1)))
     agent._poll()
-    assert agent.prepare_after_speech and not agent.calls
+    assert agent.plan_requested and not agent.calls
     agent.busy = False
     agent._poll()
     assert agent.calls == ["plan"]
 
 
-def test_handoff_waits_for_speech_start_and_finish():
+def test_stalled_playback_does_not_block_plan_preparation():
     agent = make_agent()
-    agent.speech_start_pending = True
-    agent._maybe_prepare_plan()
-    agent.speech_start_pending = False
     agent.speaker.speaking = True
-    agent._maybe_prepare_plan()
-    assert not agent.calls
-    agent.speaker.speaking = False
-    agent._maybe_prepare_plan()
+    agent._poll()
+    agent._poll()
     assert agent.calls == ["plan"]
 
 
@@ -67,9 +61,9 @@ def test_revocation_and_new_turn_cancel_pending_review():
     agent = make_agent()
     agent.permission.revoke()
     agent._poll()
-    assert not agent.calls and not agent.prepare_after_speech
+    assert not agent.calls and not agent.plan_requested
     agent.permission = CapturePermission()
-    agent.prepare_after_speech = True
+    agent.plan_requested = True
     agent._invalidate_speech()
     agent._poll()
     assert not agent.calls
