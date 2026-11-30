@@ -239,3 +239,95 @@ def test_ace_editor_patch_through_real_controls(tmp_path):
             assert page.evaluate("ace.edit('source').getValue()") == original.replace("a + b", "a * b")
         finally:
             browser.close()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires a Windows desktop and Chrome")
+def test_form_builder_reselects_window_and_reviews_new_option(tmp_path, monkeypatch):
+    import json
+    import tkinter as tk
+    from types import SimpleNamespace
+    import openai
+    import desktop
+    from playwright.sync_api import sync_playwright
+    from pywinauto import Desktop
+
+    page_file = tmp_path / "builder.html"
+    page_file.write_text("""<title>Iris form builder fixture</title>
+    <label>Question<input></label><label>First choice<input></label>
+    <button onclick="this.hidden=true;document.querySelector('#more').hidden=false">Add option</button>
+    <label id="more" hidden>Second choice<input></label>""")
+    request_text = "Create an age question with options Under 18 and 18 or older"
+    proposals = 0
+
+    def completion(**kwargs):
+        nonlocal proposals
+        system, user = kwargs["messages"]
+        if "Verify the visible outcome" in system["content"]:
+            response = {"verdict": "confirmed", "evidence": "Fixture confirms stage outcome"}
+        else:
+            assert request_text in user["content"][0]["text"]
+            rows = next(item["text"].split(": ", 1)[1] for item in user["content"]
+                        if item.get("text", "").startswith("Read-only target control inventory"))
+            ids = {row["name"]: row["id"] for row in json.loads(rows)}
+            def put(label, text):
+                return {"kind": "replace", "control_id": ids[label], "text": text}
+            proposals += 1
+            if proposals == 1:
+                actions = [put("First choice", "Under 18"), put("First choice", "18 or older")]
+            elif proposals == 2:
+                assert "Second choice" not in ids
+                actions = [put("Question", "What is your age group?"), put("First choice", "Under 18"),
+                           {"kind": "click", "control_id": ids["Add option"]}]
+            else:
+                actions = [put("Second choice", "18 or older")]
+            response = {"summary": "Edit the form", "expected_outcome": "Second field visible" if proposals < 3 else "Options complete",
+                        "remaining_work": "Fill the second choice" if proposals < 3 else "", "steps": actions}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(response)))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion)),
+                             audio=SimpleNamespace(transcriptions=None))
+    monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: client)
+    desktop.configure_windows_dpi()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="chrome", headless=False)
+        page = browser.new_page()
+        page.goto(page_file.as_uri())
+        window = Desktop(backend="win32").window(title_re="Iris form builder fixture.*")
+        window.wait("visible enabled", timeout=15)
+        root = tk.Tk()
+        agent = desktop.DesktopAgent(root)
+        def until(predicate):
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                root.update()
+                if predicate():
+                    return
+                time.sleep(0.02)
+            pytest.fail("Transition timed out: " + agent.status.get())
+        try:
+            root.update()
+            agent.api_key.set("fixture")
+            agent.consent.set(True)
+            agent._consent_changed()
+            agent.last_result = {"workspace": "0:0", "user_question": request_text}
+            window.set_focus()
+            agent.propose_plan()
+            until(lambda: agent.review_dialog is not None)
+            assert agent.pending_plan is None and proposals == 0
+            agent._select_target_for_review()
+            window.set_focus()
+            until(lambda: agent.pending_plan is not None)
+            assert proposals == 2 and page.locator("#more").is_hidden()
+            agent.approve_review()
+            until(lambda: agent.pending_plan is not None)
+            assert proposals == 3
+            assert page.get_by_label("First choice").input_value() == "Under 18"
+            assert page.get_by_label("Second choice").input_value() == ""
+            agent.approve_review()
+            until(lambda: not agent.execution_active)
+            assert agent.last_execution["status"] == "success"
+            assert page.get_by_label("Question").input_value() == "What is your age group?"
+            assert page.get_by_label("Second choice").input_value() == "18 or older"
+        finally:
+            agent.close()
+            browser.close()

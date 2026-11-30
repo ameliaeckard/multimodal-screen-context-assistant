@@ -68,6 +68,13 @@ Do not generate key, type, or coordinate steps. Iris constructs the reviewed exe
 For a form with two answers, use two replace operations with the respective field IDs. Match each ID
 against its label and position in the screenshot. If the required control cannot be identified,
 return an empty steps list and explain which field to bring into view.
+When designing a form, the user is editing question titles and option labels. Keep each requested
+choice in its own field. Never write several choices into one field ID. If a requested field does
+not exist yet, propose the safe visible edits and the single action that exposes the next field.
+End that stage at the layout-changing action. Set expected_outcome to the observable result of this
+stage, and remaining_work to a short description of the outstanding work. Use an empty remaining_work
+when the full request fits one stage. Never repeat a completed creation step. If a necessary option
+list was neither supplied nor delegated, ask for it before making changes.
 For an Ace patch, use separate replace operations on Find exact code and Replacement code, followed
 by a click on Apply code replacement. Never put a code block into the editor's keyboard input proxy.
 """
@@ -241,6 +248,21 @@ def resolve_catalog_plan(raw, catalog, width, height):
                 raise ValueError("Multiline edits need both Iris snippet fields. In an Ace editor, open Iris editor controls from the browser toolbar, keep the panel visible, and ask again.")
             raise ValueError("The code targeted a different field. Use replace on Find exact code and Replacement code, then click Apply code replacement.")
     result = validate_plan(dict(raw, steps=steps), width, height, bindings=expected)
+    edited = set()
+    for index, binding in expected.items():
+        if binding["type"] == "Edit":
+            identity = tuple(binding["runtime_id"])
+            if identity in edited:
+                raise ValueError("Multiple writes target one field. Use distinct listed field IDs for distinct choices. "
+                                 "If the next field does not exist yet, end this stage with the control that creates it "
+                                 "and describe remaining_work for a fresh inspection.")
+            edited.add(identity)
+    remaining = raw.get("remaining_work", "")
+    if not isinstance(remaining, str) or len(remaining) > 500:
+        raise ValueError("Describe remaining_work in at most 500 characters.")
+    if remaining.strip() and (not result["steps"] or not str(raw.get("expected_outcome") or "").strip()):
+        raise ValueError("A staged proposal requires executable steps and an observable stage outcome.")
+    result["remaining_work"] = remaining.strip()
     result["catalog_bindings"] = expected
     return result
 

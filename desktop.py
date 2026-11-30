@@ -935,7 +935,7 @@ class DesktopAgent:
             window.destroy()
         ttk.Button(window, text='Clear all session memory', command=clear).pack(pady=(0, 10))
 
-    def propose_plan(self) -> None:
+    def propose_plan(self, *, select_window=False) -> None:
         if sys.platform != 'win32':
             self.status.set('Reviewed computer actions require Windows UI Automation. Read-only analysis remains available.')
             return
@@ -962,14 +962,28 @@ class DesktopAgent:
         self.status.set('Drafting a reviewable plan. No actions will run before approval.')
         self.root.withdraw()
         operation = self._begin_operation()
-        self.root.after(400, lambda: self._capture_plan(settings, operation))
+        delay = 4000 if select_window else 400
+        self.root.after(delay, lambda: self._capture_plan(settings, operation, select_window=select_window))
 
     @staticmethod
     def _blocked_plan(message):
         return {'summary': 'I could not prepare an executable plan.',
                 'uncertainty': message, 'steps': [], 'expected_outcome': ''}
 
-    def _capture_plan(self, settings, operation) -> None:
+    def _select_target_for_review(self):
+        if not self.review_dialog or self.pending_plan or not self.permission.active:
+            return
+        if not (self.last_result or {}).get('user_question'):
+            from tkinter import simpledialog
+            request = simpledialog.askstring('Select a target', 'What change should Iris prepare in the selected window?',
+                                             parent=self.review_dialog)
+            if not request or not request.strip():
+                return
+            self.last_result = {'user_question': request.strip()}
+        self.cancel_review()
+        self.propose_plan(select_window=True)
+
+    def _capture_plan(self, settings, operation, *, select_window=False) -> None:
         if self.closed or operation != self.current_operation:
             return
         key, model, permission = settings
@@ -977,9 +991,11 @@ class DesktopAgent:
             permission.check()
             target = snapshot_target()
             workspace = (self.last_result or {}).get('workspace', '')
-            if workspace != str(target['pid']) + ':' + str(target['hwnd']):
-                self.events.put(('guarded_plan', (permission, operation, self._blocked_plan(
-                    'The observation has no matching live window. Focus the intended application and ask again.'))))
+            previous_target = (self.last_result or {}).get('continue_target')
+            if not select_window and ((previous_target and target != previous_target)
+                    or workspace != str(target['pid']) + ':' + str(target['hwnd'])):
+                self.events.put(('guarded_plan', (permission, operation, dict(self._blocked_plan(
+                    'The foreground window does not match the observation. Select a window below, then click the intended page within four seconds.'), select_window=True))))
                 self.root.deiconify()
                 return
             logical_size = (self.root.winfo_screenwidth(), self.root.winfo_screenheight())
@@ -990,7 +1006,7 @@ class DesktopAgent:
             message = classify_failure(exc).message
             if isinstance(exc, RuntimeError):
                 message = 'Could not identify a stable visible target. Focus the intended application and try Prepare changes again.'
-            self.events.put(('guarded_plan', (permission, operation, self._blocked_plan(message))))
+            self.events.put(('guarded_plan', (permission, operation, dict(self._blocked_plan(message), select_window=True))))
             screenshot = None
         if screenshot is None or self.plan_settings is None:
             self.root.deiconify()
@@ -1001,11 +1017,21 @@ class DesktopAgent:
         goal = self.memory.explicit_goal
         request = (self.last_result or {}).get('user_question', '')
         observation = (self.last_result or {}).get('fix', '') or (self.last_result or {}).get('evidence', '')
+        stage_number = (self.last_result or {}).get('stage_number', 1)
+        if select_window:
+            # The explicit target selection starts a new inspection. Old screen-derived advice
+            # and workspace memory cannot authorize edits in the newly chosen window.
+            observation = ''
+            goal = ''
+            self.last_result = {'user_question': request, 'stage_number': stage_number,
+                                'workspace': f"{target['pid']}:{target['hwnd']}", 'continue_target': target}
         issue = ("Latest request: " + request[:900] + "\nSuggested correction: " + observation[:450]
                  + "\nUser goal: " + goal[:350])
+        if stage_number > 1:
+            issue = "Continuing the original request after a verified stage. Inspect current values before editing.\n" + issue
 
         mask = self.overlay.cover_boxes()
-        context = self.memory.context(issue, workspace=str(target['pid']) + ':' + str(target['hwnd']))
+        context = '' if select_window else self.memory.context(issue, workspace=str(target['pid']) + ':' + str(target['hwnd']))
         def worker():
             stage = 'target check'
             try:
@@ -1020,6 +1046,7 @@ class DesktopAgent:
                 plan = request_plan(screenshot, permission.wrap_client(OpenAI(api_key=key, timeout=60, max_retries=0)), model=model,
                                     issue=issue, context=context,
                                     width=width, height=height, catalog=catalog)
+                plan['stage_number'] = stage_number
                 plan['capture_size'] = (width, height)
                 plan['logical_size'] = logical_size
                 plan['target'] = target
@@ -1073,6 +1100,9 @@ class DesktopAgent:
         details = plan.get('summary', '') + '\n\n'
         if plan.get('expected_outcome'):
             details += 'Expected outcome: ' + plan['expected_outcome'] + '\n\n'
+        if plan.get('remaining_work') and plan.get('steps'):
+            details += 'Still to do after this stage: ' + plan['remaining_work'] + '\n'
+            details += 'Iris will inspect the updated page and ask for a new approval.\n\n'
         if plan.get('target'):
             details += 'Target window: ' + plan['target']['title'] + '\n\n'
         if plan.get('uncertainty'):
@@ -1103,6 +1133,8 @@ class DesktopAgent:
         btn.pack(side='left')
         if not plan.get('steps'):
             btn.configure(state='disabled')
+            if plan.get('select_window'):
+                ttk.Button(controls, text='Select window (4 seconds)', command=self._select_target_for_review).pack(side='left', padx=6)
         ttk.Button(controls, text='Cancel', command=self.cancel_review).pack(side='right')
         dialog.protocol('WM_DELETE_WINDOW', self.cancel_review)
         self.status.set('Review the plan. Say yes to approve, or no to cancel.' if plan.get('steps')
@@ -1271,6 +1303,8 @@ class DesktopAgent:
                 if control:
                     action += ' | ' + control.get('type', '') + ' ' + control.get('name', '')
                 details.append(f"{step['index']+1}. {step['status']}: {action}")
+            if result.get('remaining_work'):
+                details.append('Remaining work: ' + result['remaining_work'])
             if result.get('failure_reason'):
                 details.append('Failure: ' + result['failure_reason'])
             if evidence:
@@ -1283,6 +1317,17 @@ class DesktopAgent:
         self.status.set(label)
         if retain:
             self.memory.record_exchange(result.get('original_request', ''), label + ' ' + evidence)
+        remaining = result.get('remaining_work')
+        if (remaining and retain and self.permission.active and result['status'] == 'success'
+                and result.get('verification') == 'confirmed' and not self.action_stop.is_set()):
+            target = result['target']
+            self.last_result = {'user_question': result['original_request'],
+                                'fix': remaining, 'continue_target': target,
+                                'workspace': f"{target['pid']}:{target['hwnd']}",
+                                'stage_number': result['stage_number'] + 1}
+            self.plan_requested = True
+            self.status.set('Stage verified. Inspecting the updated controls for your next review.')
+            return
         if self.voice and self.voice.running and self.permission.active:
             self.voice.resume(follow_up=True)
             self.voice_label.set('Listening for follow-up...')

@@ -70,3 +70,5 @@ For a code edit in your existing Chrome or Edge tab, enable the optional **Iris 
 ### Filling a form
 
 Ask “Fill it out for me” and give Iris the answers it needs, for example “Workshop: computer vision. Attendance: in person.” Standard visible text fields, checkboxes and radio choices can appear together in the review. When information is missing, respond in the review's revision field or by voice, then approve the updated proposal. Review and submit the form yourself. For a long or multipage form, inspect the next visible section separately.
+
+When editing a form in its builder, give Iris the question text and the choices you want. If an option field appears only after adding a row, the review can cover the visible fields and the action that reveals the next one. The review lists the remaining work. After confirmation of that stage, Iris inspects the page again and requests approval for the newly available fields. If the window changed after your question, choose **Select window (4 seconds)** in the blocked review, then click the intended browser tab during the delay. Iris takes a new screenshot and inventories that window before proposing any edits.
