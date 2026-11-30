@@ -243,3 +243,6 @@ Iris pauses the watcher and resumes after the operation/review and any active
 voice follow-up or pending edit offer finish. Stop watching or revoke consent
 to cancel the pending restart. A terminal watcher error stops rather than
 restarting indefinitely.
+
+
+If a spoken response promises a plan, Iris now retains the pending request until the foreground operation and speech have finished. The **Prepare changes** button in the main window is a manual fallback after any observation. It only drafts a review; it never approves or executes anything. If planning fails, read the reason in the review dialog and reselect the intended application before retrying. Stop speaking skips narration without discarding an already pending review.

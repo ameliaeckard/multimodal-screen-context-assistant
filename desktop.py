@@ -308,6 +308,7 @@ class DesktopAgent:
         self.pending_plan: dict[str, Any] | None = None
         self.reviewed_plan_since = 0.0
         self.prepare_after_speech = False
+        self.speech_start_pending = False
         self.pending_offer_at = 0.0
         self.closed = False
         self.speech_generation = 0
@@ -378,6 +379,10 @@ class DesktopAgent:
         ttk.Label(voice_row, textvariable=self.voice_label, style='App.TLabel').pack(side='left')
         ttk.Button(voice_row, text='Stop speaking', command=self.stop_speaking,
                    style='App.TButton').pack(side='right')
+        self.prepare_button = ttk.Button(voice_row, text='Prepare changes', command=self.propose_plan,
+                                         style='App.TButton')
+        self.prepare_button.pack(side='right', padx=(0, 6))
+        self.prepare_button.configure(state='disabled')
         ttk.Button(query_row, text='Memory', command=self.show_memory, style='App.TButton').pack(side='left', padx=(6, 0))
         self.stop_action_button = ttk.Button(query_row, text='STOP actions', command=self.stop_actions, style='App.TButton')
         self.stop_action_button.pack(side='left', padx=(6, 0))
@@ -459,12 +464,14 @@ class DesktopAgent:
     def _invalidate_speech(self):
         self.speech_generation += 1
         self.prepare_after_speech = False
+        self.speech_start_pending = False
         self.speaker.stop()
 
     def _speak_current(self, message):
         self.speech_generation += 1
         generation = self.speech_generation
         permission = self.permission
+        self.speech_start_pending = True
         def begin():
             if self.closed or generation != self.speech_generation or not permission.active:
                 return
@@ -472,9 +479,36 @@ class DesktopAgent:
                 self.speaker.stop()
                 self.root.after(100, begin)
                 return
+            self.speech_start_pending = False
             self.speaker.on_status = lambda message: self.events.put(('speech_status', (permission, generation, message)))
             self.speaker.speak(message, lambda: self.events.put(('speech_done', (permission, generation))))
         begin()
+
+    def _maybe_prepare_plan(self):
+        """Drain a pending offer once the foreground turn and speech are idle.
+
+        Speech callbacks may arrive early, late or not at all. The Tk poll
+        owns this transition; a spoken offer is never an execution approval.
+        """
+        if not getattr(self, 'prepare_after_speech', False):
+            return
+        if self.closed or not self.permission.active:
+            self.prepare_after_speech = False
+            return
+        if self.busy or self.review_dialog is not None:
+            return
+        if self.speaker.speaking or getattr(self, 'speech_start_pending', False):
+            return
+        self.prepare_after_speech = False
+        self.propose_plan()
+
+    def _refresh_prepare_button(self):
+        button = getattr(self, 'prepare_button', None)
+        if button is not None:
+            available = (sys.platform == 'win32' and self.permission.active
+                         and not self.busy and self.review_dialog is None
+                         and bool(self.last_result))
+            button.configure(state='normal' if available else 'disabled')
 
     def _resume_voice_when_quiet(self, *, follow_up=True):
         generation = self.speech_generation
@@ -846,8 +880,14 @@ class DesktopAgent:
         self.voice_label.set('Listening for Iris...')
 
     def stop_speaking(self) -> None:
+        # Skipping narration must not discard an already requested review.
+        pending = self.prepare_after_speech
         self._invalidate_speech()
-        self._resume_voice_when_quiet()
+        self.prepare_after_speech = pending
+        if pending:
+            self.status.set('Preparing changes after speech stops...')
+        else:
+            self._resume_voice_when_quiet()
         self.voice_label.set('Stopping speech...')
 
     def show_memory(self) -> None:
@@ -882,6 +922,7 @@ class DesktopAgent:
         settings = self._settings()
         if settings is None:
             return
+        self._invalidate_speech()
         self.plan_settings = settings
         self.pending_offer_at = 0.0
         self.prepare_after_speech = False
@@ -896,6 +937,11 @@ class DesktopAgent:
         operation = self._begin_operation()
         self.root.after(400, lambda: self._capture_plan(settings, operation))
 
+    @staticmethod
+    def _blocked_plan(message):
+        return {'summary': 'I could not prepare an executable plan.',
+                'uncertainty': message, 'steps': [], 'expected_outcome': ''}
+
     def _capture_plan(self, settings, operation) -> None:
         if self.closed or operation != self.current_operation:
             return
@@ -903,12 +949,21 @@ class DesktopAgent:
         try:
             permission.check()
             target = snapshot_target()
+            workspace = (self.last_result or {}).get('workspace', '')
+            if workspace and workspace != str(target['pid']) + ':' + str(target['hwnd']):
+                self.events.put(('guarded_plan', (permission, operation, self._blocked_plan(
+                    'The application changed since the question. Focus the intended application and ask again.'))))
+                self.root.deiconify()
+                return
             logical_size = (self.root.winfo_screenwidth(), self.root.winfo_screenheight())
             screenshot = capture_png(mask=self.overlay.cover_boxes(), logical_size=logical_size)
             if snapshot_target() != target:
                 raise RuntimeError('The target window changed during capture; inspect again.')
         except Exception as exc:
-            self.events.put(('guarded_error', (permission, operation, classify_failure(exc).message)))
+            message = classify_failure(exc).message
+            if isinstance(exc, RuntimeError):
+                message = 'Could not identify a stable visible target. Focus the intended application and try Prepare changes again.'
+            self.events.put(('guarded_plan', (permission, operation, self._blocked_plan(message))))
             screenshot = None
         if screenshot is None or self.plan_settings is None:
             self.root.deiconify()
@@ -952,7 +1007,10 @@ class DesktopAgent:
                 plan = prepare_review(plan)
                 self.events.put(('guarded_plan', (permission, operation, plan)))
             except Exception as exc:
-                self.events.put(('guarded_error', (permission, operation, classify_failure(exc).message)))
+                message = classify_failure(exc).message
+                if isinstance(exc, RuntimeError):
+                    message = 'The target or accessibility provider could not be validated. Keep the intended application visible and try again.'
+                self.events.put(('guarded_plan', (permission, operation, self._blocked_plan(message))))
         threading.Thread(target=worker, daemon=True).start()
 
     def show_plan(self, plan: dict) -> None:
@@ -1005,7 +1063,8 @@ class DesktopAgent:
             btn.configure(state='disabled')
         ttk.Button(controls, text='Cancel', command=self.cancel_review).pack(side='right')
         dialog.protocol('WM_DELETE_WINDOW', self.cancel_review)
-        self.status.set('Review the plan. Say yes to approve, or no to cancel.')
+        self.status.set('Review the plan. Say yes to approve, or no to cancel.' if plan.get('steps')
+                        else 'No executable plan. Read the reason, revise the request, or cancel.')
         if self.voice and self.voice.running:
             if plan.get('steps'):
                 speech = (f"I prepared {len(plan['steps'])} actions. Please review the list "
@@ -1014,6 +1073,7 @@ class DesktopAgent:
             else:
                 speech = "I couldn't produce a safe plan. No changes have been made."
             if self.speak_enabled.get():
+                self.voice.suspend()
                 self.voice_label.set('Speaking...')
                 self._speak_current(speech)
             else:
@@ -1224,7 +1284,8 @@ class DesktopAgent:
             # Prepare the plan after speaking, then ask for a single yes
             # when the complete plan is on-screen for review.
             self.prepare_after_speech = True
-            answer += " I can prepare the changes for your review."
+            self.pending_offer_at = 0.0
+            answer += " I will prepare the changes for your review."
         elif offering:
             self.pending_offer_at = time.monotonic()
             answer = with_edit_offer(answer)
@@ -1237,9 +1298,7 @@ class DesktopAgent:
                 self._speak_current(speech)
             else:
                 if self.prepare_after_speech:
-                    grant = self.permission
-                    generation = self.speech_generation
-                    self.root.after(0, lambda g=grant, gen=generation: self.propose_plan() if g.active and gen == self.speech_generation else None)
+                    self.voice_label.set('Preparing plan...')
                 else:
                     self.voice.resume(follow_up=True)
                     self.voice_label.set('Listening for follow-up...')
@@ -1292,7 +1351,8 @@ class DesktopAgent:
         if data.get('audio_warning'):
             lines.append(data['audio_warning'])
         self._set_text(self.findings, '\n\n'.join(lines) or 'No specific problem confirmed from this evidence.')
-        self.status.set('Observation finished. Review all suggestions before approving any changes.')
+        self.status.set('Preparing a plan for review after the response...' if self.prepare_after_speech
+                        else 'Observation finished. Select Prepare changes to review a correction.')
 
     def _refresh_capture_mask(self) -> None:
         """Hide this app's own windows, including a popup that just appeared."""
@@ -1417,8 +1477,8 @@ class DesktopAgent:
                     # or while a screen/plan request is in progress.
                     pass
                 elif self.prepare_after_speech:
-                    self.prepare_after_speech = False
-                    self.root.after(0, lambda g=grant, gen=generation: self.propose_plan() if g.active and gen == self.speech_generation else None)
+                    # Do not consume the offer here: the poll drains it when idle.
+                    self.voice_label.set('Preparing plan...')
                 elif self.voice and self.voice.running:
                     self._resume_voice_when_quiet(follow_up=True)
                     self.voice_label.set('Waiting for plan approval...' if self.pending_plan
@@ -1461,6 +1521,8 @@ class DesktopAgent:
         if self.closed:
             return
         self._refresh_capture_mask()
+        self._maybe_prepare_plan()
+        self._refresh_prepare_button()
         self._maybe_resume_watch()
         self.root.after(200, self._poll)
 
