@@ -1,0 +1,16 @@
+{
+  "dataset_id": "replace-with-frozen-dataset-version",
+  "data_origin": "user_supplied_unverified",
+  "cases": [
+    {
+      "id": "replace-with-case-id",
+      "recording": "relative/path/to/consented-recording.mp4",
+      "consent": false,
+      "error_present": false,
+      "expected_intent": "",
+      "expected_actions": [],
+      "expected_error_evidence": "",
+      "expected_explanation": ""
+    }
+  ]
+}

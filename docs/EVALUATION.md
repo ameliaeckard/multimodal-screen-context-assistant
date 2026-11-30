@@ -146,3 +146,33 @@ do not enter fictional values to populate figures. Report actual sample
 sizes, unscored/failure counts, and distinguish replay delay from live
 latency. Controlled-form trials and real external-app trials must be
 reported separately.
+
+
+## G. Recording modality ablation
+
+Create an ignored manifest using evaluation/recording.example.json as a
+schema; use real consented recordings with speech and independently annotated
+ground truth. Run locally with FFmpeg/ffprobe on PATH:
+
+```powershell
+py -m evaluation.recording_ablation --manifest evaluation/data/recordings.json
+```
+
+The dry run checks inputs and probes duration without remote calls. To execute,
+add --execute --max-calls N --output evaluation/results/recording-ablation.json,
+where N is an authorized integer at least the printed upper bound. Use
+--include-single to include a deterministic first-retained-frame baseline.
+Each recording is preprocessed once and transcribed once; each condition uses
+a fresh allowlisted bundle with no previous reports or task hints. Video and
+single conditions omit all speech, audio condition omits all images, and
+combined receives both. Shared preprocessing/transcription costs are reported
+separately. Failed shared preparation leaves every paired condition unscored.
+Uncertain/malformed binary predictions are unscored. Report coverage alongside
+precision/recall/F1. For an unbiased paired comparison, report results on
+cases successfully scored in all conditions as well as full-condition coverage.
+Latency includes window and synthesis calls, not shared preprocessing.
+Token counts are partial where SDK usage is unavailable. No localization is
+available from the current recording report schema; evaluate localization in
+the cursor experiment. Score intent, chronological actions, error evidence
+and explanation independently using recording.judgments.template.csv; hide
+condition from reviewers when feasible. No measured results are supplied.
