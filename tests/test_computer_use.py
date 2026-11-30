@@ -379,3 +379,96 @@ def test_selection_failure_can_replan_to_local_edit():
     result=run_agent("fix",frame,choose,backend,lambda a:True,threading.Event(),review=review)
     assert calls==["select_all","select_line","def f():"]
     assert "Wrong selection" in notes[1] and result=="Visible result"
+
+
+def test_step_field_and_replace_line_click_point_are_validated():
+    a=parse_action(grounded_action("click",x=10,y=10,step=2),frame(),grounded=True)
+    assert a["step"]==2
+    with pytest.raises(ValueError):
+        parse_action(grounded_action("click",x=10,y=10,step=0),frame(),grounded=True)
+    a=parse_action(grounded_action("replace_line",old_text="def f()",text="def f():",x=30,y=40),frame(),grounded=True)
+    assert (a["x"],a["y"])==(30,40)
+    with pytest.raises(ValueError):
+        parse_action(grounded_action("replace_line",old_text="def f()",text="def f():",x=30),frame(),grounded=True)
+
+
+def verified_review(stage,a,before,after):
+    if stage=="ground":
+        out={"status":"ready","risk":"normal","reason":"Visible"}
+        if "x" in a:
+            out.update(x=a["x"],y=a["y"])
+        return out
+    return {"status":"verified","reason":"Question added"}
+
+
+def test_same_area_after_verified_click_is_blocked_and_next_step_runs():
+    executed,notes=[],[]
+    replies=iter([grounded_action("click",x=100,y=100,step=1),
+                  grounded_action("click",x=110,y=95,step=1),
+                  grounded_action("click",x=300,y=200,step=2),
+                  grounded_action("done")])
+    def choose(f,h,correction):
+        notes.append(correction)
+        return next(replies)
+    result=run_agent("create question",frame,choose,
+        SimpleNamespace(execute=lambda a,f:executed.append((a["x"],a["y"]))),
+        lambda a:True,threading.Event(),review=verified_review)
+    assert executed==[(100,100),(300,200)]
+    assert "already used this exact area" in notes[2] and "NEXT plan step" in notes[2]
+    assert result=="Question added"
+
+
+def test_same_area_with_new_step_is_allowed_and_repeated_blocks_stop():
+    executed=[]
+    replies=iter([grounded_action("click",x=100,y=100,step=1),grounded_action("click",x=100,y=100,step=3),
+                  grounded_action("done")])
+    run_agent("t",frame,lambda *a:next(replies),SimpleNamespace(execute=lambda a,f:executed.append(a["step"])),
+              lambda a:True,threading.Event(),review=verified_review)
+    assert executed==[1,3]
+    executed.clear()
+    result=run_agent("t",frame,lambda *a:grounded_action("click",x=100,y=100),
+        SimpleNamespace(execute=lambda a,f:executed.append(1)),lambda a:True,threading.Event(),review=verified_review)
+    assert executed==[1] and "already handled" in result
+
+
+def test_failed_spot_is_not_clicked_a_third_time():
+    executed,notes=[],[]
+    def review(stage,a,before,after):
+        if stage=="ground":
+            return {"status":"ready","risk":"normal","reason":"Visible","x":a["x"],"y":a["y"]}
+        return {"status":"failed" if a["action"]=="click" else "verified","reason":"Nothing opened"}
+    replies=iter([grounded_action("click",x=50,y=50),grounded_action("click",x=52,y=48),
+                  grounded_action("click",x=50,y=50),grounded_action("done")])
+    def choose(f,h,c):
+        notes.append(c)
+        return next(replies)
+    run_agent("t",frame,choose,SimpleNamespace(execute=lambda a,f:executed.append(a["x"])),
+              lambda a:True,threading.Event(),review=review)
+    assert executed==[50,52]
+    assert "tried twice" in notes[3]
+
+
+def test_replace_line_with_point_clicks_line_before_selecting():
+    calls=[]
+    a=grounded_action("replace_line",old_text="return (a + b)",text="    return (a + b)",x=40,y=60)
+    replies=iter([a,grounded_action("done")])
+    def review(stage,action,before,after):
+        calls.append(stage)
+        out={"status":"ready" if stage in ("ground","selection") else "verified","risk":"normal","reason":"Line fixed"}
+        if stage=="ground":
+            out.update(x=42,y=61)
+        return out
+    backend=SimpleNamespace(click_at=lambda act,f:calls.append(("click",act["x"],act["y"])),
+        select_line=lambda:calls.append("select_line"),
+        execute=lambda act,f:calls.append(("paste",act["text"],"x" in act)))
+    result=run_agent("fix",frame,lambda *args:next(replies),backend,lambda a:True,threading.Event(),review=review)
+    assert calls==["ground",("click",42,61),"select_line","selection",("paste","    return (a + b)",False),"verify","done"]
+    assert result=="Line fixed"
+
+
+def test_settle_waits_for_animation_to_finish():
+    from src.computer_use import settle
+    frames=iter([frame("white"),frame("black"),frame("gray"),frame("gray")])
+    stop=threading.Event()
+    shot=settle(lambda:next(frames),stop,first=0,interval=0)
+    assert shot.png==frame("gray").png

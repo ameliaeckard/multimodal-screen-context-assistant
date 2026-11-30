@@ -25,6 +25,10 @@ class DesktopOverlay:
         self.confirmation = self.window()
         self.confirm_text = tk.Label(self.confirmation, wraplength=430, justify="left", padx=12, pady=12)
         self.confirm_text.pack()
+        self.plan = self.window()
+        self.plan_text = tk.Label(self.plan, wraplength=460, justify="left", padx=12, pady=10,
+                                  bg="#102a43", fg="white")
+        self.plan_text.pack()
         self.last_issue = ("", 0)
         self.edges = [self.window() for _ in range(4)]
         for edge in self.edges:
@@ -82,3 +86,15 @@ class DesktopOverlay:
     def hide_confirmation(self):
         self.confirmation.withdraw()
         self.confirmation.update_idletasks()
+
+    def show_plan(self, text):
+        # Shown before Iris acts, then hidden so it never covers controls in screenshots.
+        self.plan_text.configure(text=text[:900])
+        self.plan.update_idletasks()
+        height = self.plan.winfo_reqheight()
+        self.plan.geometry(f"+20+{max(60, self.parent.winfo_screenheight() - height - 80)}")
+        self.plan.deiconify()
+
+    def hide_plan(self):
+        self.plan.withdraw()
+        self.plan.update_idletasks()

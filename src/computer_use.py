@@ -32,7 +32,7 @@ drag: x,y,to_x,to_y
 scroll: x,y,amount (positive up, negative down)
 type_text: text (insert at a verified caret or replace a verified selected substring; never append to a field that needs renaming)
 replace_text: text (replace the entire currently focused single field, not an entire code editor unless a full rewrite is explicitly requested; Iris selects and checks the contents before pasting)
-replace_line: old_text,text (replace one visible, unwrapped line in a focused editor. First click that line, then use this action. old_text is its exact existing text including indentation; text is its corrected full line. Iris selects only the line and checks the selection.)
+replace_line: old_text,text and optional x,y (replace one visible, unwrapped line in an editor. Give x,y on that line so Iris clicks it first, in the same action. old_text is its exact existing text including indentation; text is its corrected full line. Iris selects only the line and checks the selection.)
 hotkey: keys (list of key names; use ctrl on Windows/Linux, command on macOS)
 wait: seconds (0 to 5)
 done: no extra fields; reason describes the verified outcome or why blocked.
@@ -41,7 +41,15 @@ visible evidence. Coordinates are integer pixels in the LAST supplied image,
 starting at the top left, not normalized. The labeled grid is a coordinate guide,
 not application content. Choose the center of the intended visible control; avoid
 Iris overlays. For example: {"action":"click","x":320,"y":180,"reason":"Focus the field","risk":"normal","target":"Question title showing Untitled Question","expected":"Caret appears inside question title"}.
-Never emit multiple actions."""
+Never emit multiple actions.
+When a task_plan is supplied, Iris has already told the user the problem and the
+plan. Work through task_plan.steps in order and add "step" (1-based number of the
+step this action advances). A step whose action has a verified outcome in
+prior_actions_as_evidence is finished: never redo it and never click the same
+area again for it; move to the next step. If task_plan.required_code_edits is
+present, make exactly those line edits with replace_line (x,y on the line) and do
+not change any other code; the edits come from Python's own parser. When every
+step is verified, return done."""
 
 FIELDS = {
     "click": ("x", "y"), "double_click": ("x", "y"),
@@ -112,7 +120,11 @@ def parse_action(raw, frame, *, grounded=False):
     required = {"action", "reason", "risk", *FIELDS[kind]}
     if grounded:
         required.update(("target", "expected"))
-    allowed = required | {"target", "expected"}
+    allowed = required | {"target", "expected", "step"}
+    if kind == "replace_line":
+        allowed |= {"x", "y"}
+        if ("x" in a) != ("y" in a):
+            raise ValueError("replace_line needs both x and y, or neither")
     if required - set(a) or set(a) - allowed:
         missing = sorted(required - set(a))
         extra = sorted(set(a) - allowed)
@@ -127,6 +139,8 @@ def parse_action(raw, frame, *, grounded=False):
             value = a[field]
             if type(value) is float and math.isfinite(value) and value.is_integer():
                 a[field] = int(value)
+    if "step" in a and (type(a["step"]) is not int or not 1 <= a["step"] <= 50):
+        raise ValueError("step must be a whole plan step number")
     if "x" in a:
         frame.point(a["x"], a["y"])
     if kind == "drag":
@@ -168,10 +182,15 @@ def gridded_png(frame):
     return buffer.getvalue()
 
 
-def model_action(client, model, goal, frame, history, context="", recording=(), correction=""):
+def model_action(client, model, goal, frame, history, context="", recording=(), correction="", plan=None):
     """Request one JSON action from the OpenAI vision model."""
+    task_plan = None
+    if plan:
+        task_plan = {"problem": plan.get("problem", ""), "steps": plan.get("steps", [])}
+        if plan.get("edits"):
+            task_plan["required_code_edits"] = plan["edits"]
     parts = [{"type": "text", "text": json.dumps({
-        "explicit_user_goal": goal, "platform": sys.platform,
+        "explicit_user_goal": goal, "platform": sys.platform, "task_plan": task_plan,
         "prior_actions_as_evidence": list(history), "session_evidence": context[:5000],
         "correction": correction, "current_image_size": [frame.width, frame.height],
     })}]
@@ -381,6 +400,22 @@ class InputBackend:
         self.gui.hotkey("command" if sys.platform == "darwin" else "ctrl", "a")
         self.check()
 
+    def click_at(self, action, frame):
+        """Click a point, then return the pointer, as one cancellable unit."""
+        self.check()
+        if getattr(self, "expected_pointer", None) is None:
+            self.arm_pointer()
+        original = self.expected_pointer
+        try:
+            self.glide(frame.point(action["x"], action["y"]))
+            self.gui.click()
+            self.wait(.15)
+        finally:
+            self.hide()
+            if not self.stop.is_set():
+                self.check()
+                self.glide(original, show=False)
+
     def select_line(self):
         self.check()
         # Home twice handles editors that first jump to the first non-space.
@@ -476,12 +511,55 @@ def action_signature(action):
     return json.dumps({k:v for k,v in action.items() if k not in ("reason","risk","target","expected")}, sort_keys=True)
 
 
+POINTER_KINDS = ("click", "double_click", "right_click")
+SAME_AREA = 28  # model-image pixels
+
+
+def settle(capture, stop, *, first=.3, interval=.3, limit=2.4):
+    """Wait until the screen stops changing (animations, loading), then return it."""
+    if stop.wait(first):
+        raise Stopped()
+    previous = capture()
+    waited = first
+    while waited < limit:
+        if stop.wait(interval):
+            raise Stopped()
+        waited += interval
+        current = capture()
+        if same_screen(previous, current, {}):
+            return current
+        previous = current
+    return previous
+
+
+def repeat_block(action, done_points):
+    """Explain why a click on an already handled area should not run again."""
+    if action["action"] not in POINTER_KINDS:
+        return ""
+    near = [p for p in done_points[-4:] if p["action"] == action["action"]
+            and abs(p["x"] - action["x"]) <= SAME_AREA and abs(p["y"] - action["y"]) <= SAME_AREA]
+    if not near:
+        return ""
+    last = near[-1]
+    if last["outcome"] == "verified":
+        if "step" in action and "step" in last and action["step"] != last["step"]:
+            return ""
+        return (f"You already used this exact area ({last['target']}) and it worked: {last['evidence']}. "
+                "That step is done. Do the NEXT plan step on a different control.")
+    if len(near) >= 2:
+        return (f"This area ({last['target']}) was tried twice without a verified result. Do not click it again; "
+                "wait for loading, scroll, use the keyboard, or pick the correct control.")
+    return ""
+
+
 def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40,
               on_step=lambda a: None, review=None):
     """Observe, ground, act, and verify; recover only from fresh visual evidence."""
     history=deque(maxlen=10)
-    previous_signature, repeats, failures = None, 0, 0
+    previous_signature, repeats, failures, repeat_blocks = None, 0, 0, 0
     recovery = ""
+    done_points=[]
+    focused=False
     for step in range(max_steps):
         if stop.is_set():
             return "Stopped."
@@ -516,7 +594,19 @@ def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40,
                 return "Stopped: final result not visually verified. "+outcome["reason"]
             if kind in ("replace_text","replace_line") and review is None:
                 return "Stopped: replacement requires visual selection verification."
-            if review is not None and kind!="wait":
+            if review is not None:
+                blocked=repeat_block(action,done_points)
+                if blocked:
+                    repeat_blocks+=1
+                    recovery=blocked
+                    history.append({"action":kind,"target":action.get("target",""),"outcome":"blocked","evidence":blocked})
+                    if repeat_blocks>=3:
+                        return "Stopped: Iris kept choosing an area it had already handled. "+blocked
+                    continue
+            # A verified click already proved focus, so typing there skips a second grounding call.
+            fast=(kind=="scroll" and action["risk"]=="normal") or (
+                kind=="type_text" and focused and action["risk"]=="normal")
+            if review is not None and kind!="wait" and not fast:
                 grounding=review("ground",action,frame,None)
                 if stop.is_set():
                     raise Stopped()
@@ -557,6 +647,9 @@ def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40,
             original_frame=frame
             if kind in ("replace_text","replace_line"):
                 if kind=="replace_line":
+                    if "x" in action:
+                        backend.click_at(action,frame)
+                        action={k:v for k,v in action.items() if k not in ("x","y")}
                     backend.select_line()
                 else:
                     backend.select_all()
@@ -584,16 +677,24 @@ def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40,
             previous_signature=signature
             on_step(action)
             event={k:v for k,v in action.items() if k!="text"}
-            if stop.wait(.65 if review is not None else .3):
+            if review is None and stop.wait(.3):
                 raise Stopped()
             if review is not None:
-                after=capture()
+                after=settle(capture,stop)
                 outcome=review("verify",action,original_frame,after)
                 if stop.is_set():
                     raise Stopped()
                 event.update(outcome=outcome["status"],evidence=outcome["reason"])
+                focused=outcome["status"]=="verified" and kind in POINTER_KINDS
+                if "x" in action and kind in POINTER_KINDS:
+                    done_points.append({"action":kind,"x":action["x"],"y":action["y"],"step":action.get("step"),
+                                        "outcome":outcome["status"],"target":action.get("target","")[:120],
+                                        "evidence":outcome["reason"][:160]})
+                    if "step" not in action:
+                        done_points[-1].pop("step")
                 if outcome["status"]=="verified":
                     failures=0
+                    repeat_blocks=0
                     recovery=""
                 else:
                     failures+=1

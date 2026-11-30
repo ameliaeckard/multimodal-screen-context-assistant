@@ -21,8 +21,9 @@ from tkinter import filedialog, scrolledtext, ttk
 from typing import Any
 
 from src.agent import client_from_key
-from src.computer_use import InputBackend, capture_screen, model_action, review_model, run_agent
+from src.computer_use import InputBackend, Stopped, capture_screen, model_action, review_model, run_agent
 from src.desktop_overlay import DesktopOverlay
+from src.task_plan import format_plan, make_plan
 from src.context_memory import SessionMemory
 from src.pipeline import frames_near, question_timestamps, spread_frames, stamp
 from src.voice import VoiceListener, SpeechOutput
@@ -373,11 +374,28 @@ class DesktopAgent:
             def capture():
                 backend.check()
                 return capture_screen(pyautogui)
+            # Diagnose first: name the problem and the ordered steps before any input.
+            plan, summary = None, ""
+            try:
+                plan = make_plan(client, model, goal, capture(), context)
+                summary = format_plan(plan)
+            except Stopped:
+                return
+            except Exception as exc:
+                summary = "Planning failed (" + type(exc).__name__ + "); Iris will work one step at a time."
+            self.events.put(("plan", summary))
+            if self.stop.wait(3):
+                return
+            self.call_ui(self.overlay.hide_plan)
+            # With a plan, old session notes are no longer sent; they caused invented code changes.
+            action_context = context if plan is None else (
+                "Historical recording transcript: " + self.transcript if recording else "")
             result = run_agent(goal, capture,
-                lambda frame, history, correction: model_action(client, model, goal, frame, history, context, recording, correction),
+                lambda frame, history, correction: model_action(client, model, goal, frame, history,
+                    action_context, recording, correction, plan),
                 backend, self.confirm, self.stop,
                 review=lambda stage, action, before, after: review_model(client, model, goal, stage, action, before, after))
-            self.events.put(("result", result))
+            self.events.put(("result", summary + "\n\nResult: " + result if summary else result))
         self.start_worker(work)
 
     def confirm(self, action):
@@ -519,6 +537,12 @@ class DesktopAgent:
                     if watch:
                         self.watching = False
                     self.overlay.notify("Iris noticed something", self.issue, report.get("region"))
+            elif kind == "plan" and not self.stop.is_set():
+                self.display(data)
+                self.overlay.show_plan(data)
+                if self.voice and self.voice.running and data:
+                    self.voice.suspend()
+                    self.speaker.speak(data.replace("`", ""), lambda: self.events.put(("speech_done", None)))
             elif kind == "voice_status":
                 self.status.set(data)
             elif kind == "voice_end":
@@ -535,6 +559,7 @@ class DesktopAgent:
                 self.busy = False
                 self.overlay.hide_cursor()
                 self.overlay.hide_confirmation()
+                self.overlay.hide_plan()
                 if not self.watching or self.stop.is_set():
                     self.watching = False
                     self.overlay.hide_stop()
