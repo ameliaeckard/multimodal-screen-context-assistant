@@ -21,7 +21,7 @@ from tkinter import filedialog, scrolledtext, ttk
 from typing import Any
 
 from src.agent import client_from_key
-from src.computer_use import InputBackend, capture_screen, model_action, run_agent
+from src.computer_use import InputBackend, capture_screen, model_action, review_model, run_agent
 from src.desktop_overlay import DesktopOverlay
 from src.context_memory import SessionMemory
 from src.voice import VoiceListener, SpeechOutput
@@ -348,7 +348,8 @@ class DesktopAgent:
                 return capture_screen(pyautogui)
             result = run_agent(goal, capture,
                 lambda frame, history, correction: model_action(client, model, goal, frame, history, context, self.recording, correction),
-                backend, self.confirm, self.stop)
+                backend, self.confirm, self.stop,
+                review=lambda stage, action, before, after: review_model(client, model, goal, stage, action, before, after))
             self.events.put(("result", result))
         self.start_worker(work)
 

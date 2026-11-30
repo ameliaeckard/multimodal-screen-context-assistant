@@ -196,3 +196,107 @@ def test_user_pointer_takeover_does_not_click_or_restore():
     position[0]=(170,170)
     result=run_agent("test",frame,lambda *args:action("click",x=1,y=2),backend,lambda a:True,stop)
     assert "you moved the mouse" in result and not calls and position[0]==(170,170)
+
+
+
+def grounded_action(kind, **fields):
+    return action(kind,target="Question title",expected="Visible intended change",**fields)
+
+
+def test_grounded_actions_require_target_and_expected():
+    with pytest.raises(ValueError,match="Missing fields"):
+        parse_action(action("click",x=1,y=2),frame(),grounded=True)
+    a=parse_action(grounded_action("replace_text",text="Age"),frame(),grounded=True)
+    assert a["text"]=="Age"
+
+
+def test_visual_review_refines_target_and_verifies_after_execution():
+    order=[]
+    replies=iter([grounded_action("click",x=100,y=100),grounded_action("done")])
+    def choose(f,history,correction):
+        order.append(("choose",history))
+        return next(replies)
+    def review(stage,a,before,after):
+        order.append((stage,a["action"]))
+        if stage=="ground":
+            return {"status":"ready","risk":"normal","reason":"Visible title","x":105,"y":110}
+        return {"status":"verified","reason":"Visible result"}
+    def execute(a,f):
+        order.append(("execute",a["x"],a["y"]))
+    result=run_agent("edit",frame,choose,SimpleNamespace(execute=execute),lambda a:True,
+                     threading.Event(),review=review)
+    assert result=="Visible result"
+    assert order[1:4]==[("ground","click"),("execute",105,110),("verify","click")]
+    assert order[4][1][0]["outcome"]=="verified"
+    assert order[-1]==("done","done")
+
+
+def test_grounding_blocked_does_not_click_and_reports_reason():
+    executed=[]
+    notes=[]
+    def choose(f,h,correction):
+        notes.append(correction)
+        return grounded_action("click",x=10,y=10)
+    result=run_agent("edit",frame,choose,SimpleNamespace(execute=lambda *a:executed.append(a)),
+        lambda a:True,threading.Event(),
+        review=lambda *a:{"status":"blocked","reason":"Target not visible","risk":"normal"})
+    assert not executed and "could not ground" in result
+    assert "Target not visible" in notes[1]
+
+
+def test_failed_action_feedback_drives_recovery_and_done_is_verified():
+    notes=[]
+    replies=iter([grounded_action("click",x=10,y=10),grounded_action("done")])
+    def choose(f,h,correction):
+        notes.append(correction)
+        return next(replies)
+    def review(stage,a,before,after):
+        if stage=="ground":
+            return {"status":"ready","risk":"normal","reason":"Visible","x":10,"y":10}
+        return {"status":"failed","reason":"Wrong field opened"}
+    result=run_agent("edit",frame,choose,SimpleNamespace(execute=lambda *a:None),lambda a:True,
+                     threading.Event(),review=review)
+    assert "Wrong field opened" in notes[1]
+    assert "not visually verified" in result
+
+
+@pytest.mark.parametrize("selected",[True,False])
+def test_replacement_selects_first_and_never_pastes_when_selection_uncertain(selected):
+    calls=[]
+    replies=iter([grounded_action("replace_text",text="Age"),grounded_action("done")])
+    def review(stage,a,before,after):
+        calls.append(stage)
+        if stage in ("ground","selection"):
+            return {"status":"ready" if stage=="ground" or selected else "blocked",
+                    "risk":"normal","reason":"Visible selection" if selected else "Selection unclear"}
+        return {"status":"verified","reason":"Age is visible"}
+    backend=SimpleNamespace(select_all=lambda:calls.append("select_all"),
+        execute=lambda a,f:calls.append(("paste",a["text"])))
+    result=run_agent("Rename field",frame,lambda *args:next(replies),backend,lambda a:True,
+                     threading.Event(),review=review)
+    assert calls[:3]==["ground","select_all","selection"]
+    if selected:
+        assert calls[3:]==[("paste","Age"),"verify","done"]
+    else:
+        assert len(calls)==3 and "no replacement pasted" in result
+
+
+def test_uncertain_text_result_never_repeats_paste():
+    calls=[]
+    def review(stage,a,before,after):
+        return {"status":"ready","risk":"normal","reason":"Correct field focused"} if stage=="ground" else {"status":"uncertain","reason":"Text unreadable"}
+    result=run_agent("insert",frame,lambda *args:grounded_action("type_text",text="Age"),
+        SimpleNamespace(execute=lambda *args:calls.append("paste")),lambda a:True,
+        threading.Event(),review=review)
+    assert calls==["paste"] and "could not be visually verified" in result
+
+
+def test_crop_grounding_translates_zoomed_coordinates():
+    from src.computer_use import review_model
+    answer={"status":"ready","risk":"normal","reason":"Visible target","x":360,"y":350}
+    endpoint=SimpleNamespace(create=lambda **kwargs:SimpleNamespace(choices=[
+        SimpleNamespace(message=SimpleNamespace(content=json.dumps(answer)))]))
+    client=SimpleNamespace(chat=SimpleNamespace(completions=endpoint))
+    a=parse_action(grounded_action("click",x=400,y=225),frame(),grounded=True)
+    refined=review_model(client,"fake","edit","ground",a,frame())
+    assert (refined["x"],refined["y"])==(410,230)
