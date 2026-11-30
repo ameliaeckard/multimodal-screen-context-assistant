@@ -263,7 +263,7 @@ def test_failed_action_feedback_drives_recovery_and_done_is_verified():
 @pytest.mark.parametrize("selected",[True,False])
 def test_replacement_selects_first_and_never_pastes_when_selection_uncertain(selected):
     calls=[]
-    replies=iter([grounded_action("replace_text",text="Age"),grounded_action("done")])
+    replies=iter([grounded_action("replace_text",text="Age"),grounded_action("done")] if selected else [grounded_action("replace_text",text="Age")]*3)
     def review(stage,a,before,after):
         calls.append(stage)
         if stage in ("ground","selection"):
@@ -278,7 +278,7 @@ def test_replacement_selects_first_and_never_pastes_when_selection_uncertain(sel
     if selected:
         assert calls[3:]==[("paste","Age"),"verify","done"]
     else:
-        assert len(calls)==3 and "no replacement pasted" in result
+        assert calls==["ground","select_all","selection"]*3 and "no replacement pasted" in result
 
 
 def test_uncertain_text_result_never_repeats_paste():
@@ -300,3 +300,82 @@ def test_crop_grounding_translates_zoomed_coordinates():
     a=parse_action(grounded_action("click",x=400,y=225),frame(),grounded=True)
     refined=review_model(client,"fake","edit","ground",a,frame())
     assert (refined["x"],refined["y"])==(410,230)
+
+
+
+def test_selection_review_accepts_inherited_risk_and_retries_bad_json():
+    from src.computer_use import review_model
+    replies=iter([{"status":"verified","reason":"Selected"},
+                  {"status":"ready","reason":"The intended title is highlighted"}])
+    requests=[]
+    def create(**kwargs):
+        requests.append(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(next(replies))))])
+    client=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    a=parse_action(grounded_action("replace_text",text="Age"),frame(),grounded=True)
+    result=review_model(client,"fake","rename","selection",a,frame(),frame())
+    assert result["status"]=="ready" and result["risk"]=="normal"
+    assert len(requests)==2
+    assert "status must be ready or blocked" in str(requests[1])
+
+
+def test_negative_selection_review_is_not_retried():
+    from src.computer_use import review_model
+    calls=[]
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(
+            {"status":"blocked","reason":"Entire editor is selected"})))])
+    client=SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    a=parse_action(grounded_action("replace_line",old_text="def f()",text="def f():"),frame(),grounded=True)
+    result=review_model(client,"fake","fix syntax","selection",a,frame(),frame())
+    assert result["status"]=="blocked" and len(calls)==1
+
+
+def test_replace_line_preserves_scope_and_verifies_before_paste():
+    calls=[]
+    a=grounded_action("replace_line",old_text="def sum(a, b)",text="def sum(a, b):")
+    replies=iter([a,grounded_action("done")])
+    def review(stage,action,before,after):
+        calls.append(stage)
+        return {"status":"ready" if stage in ("ground","selection") else "verified",
+                "risk":"normal","reason":"Visible line"}
+    backend=SimpleNamespace(select_line=lambda:calls.append("select_line"),
+        select_all=lambda:pytest.fail("must not select whole document"),
+        execute=lambda a,f:calls.append(("paste",a["text"])))
+    result=run_agent("fix syntax",frame,lambda *args:next(replies),backend,lambda a:True,
+                     threading.Event(),review=review)
+    assert calls==["ground","select_line","selection",("paste","def sum(a, b):"),"verify","done"]
+    assert result=="Visible line"
+    with pytest.raises(ValueError,match="Line replacement"):
+        parse_action(grounded_action("replace_line",old_text="a\nb",text="c"),frame(),grounded=True)
+
+
+def test_line_selection_uses_home_shift_end_not_select_all():
+    calls=[]
+    gui=SimpleNamespace(press=lambda *a,**kw:calls.append((a,kw)),
+        hotkey=lambda *a:calls.append(a))
+    backend=InputBackend(threading.Event(),gui=gui,clipboard=SimpleNamespace())
+    backend.select_line()
+    assert calls==[(("home",),{"presses":2,"interval":.05}),("shift","end")]
+
+
+def test_selection_failure_can_replan_to_local_edit():
+    calls=[]
+    notes=[]
+    replies=iter([grounded_action("replace_text",text="Age"),
+                  grounded_action("replace_line",old_text="def f()",text="def f():"),
+                  grounded_action("done")])
+    def choose(f,h,correction):
+        notes.append(correction)
+        return next(replies)
+    def review(stage,a,before,after):
+        if stage=="selection" and a["action"]=="replace_text":
+            return {"status":"blocked","reason":"Wrong selection","risk":"normal"}
+        return {"status":"ready" if stage in ("ground","selection") else "verified",
+                "risk":"normal","reason":"Visible result"}
+    backend=SimpleNamespace(select_all=lambda:calls.append("select_all"),
+        select_line=lambda:calls.append("select_line"),execute=lambda a,f:calls.append(a["text"]))
+    result=run_agent("fix",frame,choose,backend,lambda a:True,threading.Event(),review=review)
+    assert calls==["select_all","select_line","def f():"]
+    assert "Wrong selection" in notes[1] and result=="Visible result"

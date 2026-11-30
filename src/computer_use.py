@@ -31,11 +31,12 @@ click, double_click, right_click: x,y
 drag: x,y,to_x,to_y
 scroll: x,y,amount (positive up, negative down)
 type_text: text (insert at a verified caret or replace a verified selected substring; never append to a field that needs renaming)
-replace_text: text (replace the entire currently focused editable field; Iris selects its contents and visually checks selection before pasting)
+replace_text: text (replace the entire currently focused single field, not an entire code editor unless a full rewrite is explicitly requested; Iris selects and checks the contents before pasting)
+replace_line: old_text,text (replace one visible, unwrapped line in a focused editor. First click that line, then use this action. old_text is its exact existing text including indentation; text is its corrected full line. Iris selects only the line and checks the selection.)
 hotkey: keys (list of key names; use ctrl on Windows/Linux, command on macOS)
 wait: seconds (0 to 5)
 done: no extra fields; reason describes the verified outcome or why blocked.
-target is a precise description of the visible control or focused field (include its label and current text when visible). expected describes the observable result of this one action. For done, target describes the requested result and expected describes the visible completion evidence. Inspect the CURRENT screenshot and previous observed outcome before deciding. If a click missed, identify what actually opened or focused, recover if possible, and do not advance to a different field. Do not repeat failed clicks at guessed coordinates. Wait for loading or stop if you cannot see the target. For renaming a field, first focus it, then use replace_text; do not append to its existing name. For editing part of a code document, select only the intended substring and use type_text; do not select the whole document unless the user wants a full replacement. After an edit, verify the exact new text before moving on. Do not claim success without
+target is a precise description of the visible control or focused field (include its label and current text when visible). expected describes the observable result of this one action. For done, target describes the requested result and expected describes the visible completion evidence. Inspect the CURRENT screenshot and previous observed outcome before deciding. If a click missed, identify what actually opened or focused, recover if possible, and do not advance to a different field. Do not repeat failed clicks at guessed coordinates. Wait for loading or stop if you cannot see the target. For renaming a field, first focus it, then use replace_text; do not append to its existing name. For small code fixes, prefer replace_line on the intended visible line, or a verified insertion at a caret. Example: if a function definition is missing its colon, focus that line, then use replace_line with its old and corrected text. Do not rewrite the whole program for a local syntax error. Preserve unrelated code, formatting and user intent. Do not use Ctrl+A or Command+A in a code editor for a local edit. If the whole document is already selected, click the specific line to clear that selection before editing. For a field rename, use replace_text rather than replace_line. After an edit, verify the exact new text before moving on. Do not claim success without
 visible evidence. Coordinates are integer pixels in the LAST supplied image,
 starting at the top left, not normalized. The labeled grid is a coordinate guide,
 not application content. Choose the center of the intended visible control; avoid
@@ -46,7 +47,7 @@ FIELDS = {
     "click": ("x", "y"), "double_click": ("x", "y"),
     "right_click": ("x", "y"), "drag": ("x", "y", "to_x", "to_y"),
     "scroll": ("x", "y", "amount"), "type_text": ("text",),
-    "replace_text": ("text",), "hotkey": ("keys",), "wait": ("seconds",), "done": (),
+    "replace_text": ("text",), "replace_line": ("old_text", "text"), "hotkey": ("keys",), "wait": ("seconds",), "done": (),
 }
 
 
@@ -132,8 +133,10 @@ def parse_action(raw, frame, *, grounded=False):
         frame.point(a["to_x"], a["to_y"])
     if kind == "scroll" and (type(a["amount"]) is not int or not 0 < abs(a["amount"]) <= 30):
         raise ValueError("Invalid scroll amount")
-    if kind in ("type_text", "replace_text") and (not isinstance(a["text"], str) or not 0 < len(a["text"]) <= 20000):
+    if kind in ("type_text", "replace_text", "replace_line") and (not isinstance(a["text"], str) or not 0 < len(a["text"]) <= 20000):
         raise ValueError("Invalid text")
+    if kind == "replace_line" and (not isinstance(a["old_text"], str) or not a["old_text"].strip() or len(a["old_text"]) > 2000 or len(a["text"]) > 2000 or any(ch in a["old_text"] or ch in a["text"] for ch in ("\n", "\r"))):
+        raise ValueError("Line replacement requires one nonempty existing line and one new line, without line breaks")
     if kind == "hotkey" and (not isinstance(a["keys"], list) or not 1 <= len(a["keys"]) <= 5
                              or not all(isinstance(k, str) and k for k in a["keys"])):
         raise ValueError("Invalid shortcut")
@@ -233,8 +236,10 @@ def review_model(client, model, goal, stage, action, before, after=None):
             "For text or keyboard input, verify the correct control is focused or the intended "
             "menu/dialog is visible. For replace_text verify the focused editable field is the "
             "one whose ENTIRE content should change; never select all on a page or unrelated editor. "
+             "For replace_line verify the intended existing line matches old_text, the editor caret is on that exact unwrapped line, and the change preserves unrelated code. "
+            "Reject whole-editor select-all or whole-document replacement for a local fix. "
             "For type_text ensure the intended insertion caret, empty field, or exact selected substring "
-            "is visible; if existing text must be replaced rather than appended, reject type_text. "
+            "is visible; reject pasting into a whole-document selection for a local edit. If a field needs renaming rather than appending, reject type_text. "
             "For shortcuts that operate on the application rather than a field, confirm the appropriate "
             "application/state is visible. Return status ready or blocked, reason citing visible evidence, "
             "and risk normal or irreversible. Escalate uncertain or consequential actions to irreversible.")
@@ -244,48 +249,85 @@ def review_model(client, model, goal, stage, action, before, after=None):
             parts += [{"type":"text","text":f"Magnified current target crop: {crop.width}x{crop.height}, origin in full screenshot ({left},{top}), zoom {zoom}x. Return {' and '.join(keys)} as PIXELS IN THIS CROP ONLY. Use null for coordinates if blocked. Choose the center of the visible control, not a grid intersection. The crop is the final image."},
                       png_part(gridded_png(crop))]
     elif stage == "selection":
-        parts += [{"type":"text","text":"BEFORE select-all: focused field"},png_part(before.png),
-                  {"type":"text","text":"CURRENT after select-all. Return status ready or blocked, reason, risk. Ready only if the correct editable field's entire existing text is visibly selected (not the whole web page or unrelated document). An empty field may be ready only if its focus and emptiness are clearly visible. If selection is unclear, block."},png_part(after.png)]
+        instruction = ("Ready only if exactly the single intended line matching old_text is selected, including indentation, without the newline or any adjacent line. Block whole-document selections, partial lines, wrapped lines or unclear selections." if action["action"] == "replace_line" else "Ready only if the intended editable field is visibly selected in full, not the web page or an unrelated document. An empty field may be ready if focus and emptiness are visible. Whole-document selection is allowed only for an explicitly requested full rewrite.")
+        parts += [{"type":"text","text":"BEFORE selection: intended focused editor or field"},png_part(before.png),
+                  {"type":"text","text":"CURRENT after selection. "+instruction+" Return status ready or blocked, and reason citing actual visible evidence. Risk is inherited from the already reviewed action; include risk only if you identify a new irreversible consequence."},png_part(after.png)]
     else:
         if stage == "done":
             instruction = "Check the CURRENT screen against the complete explicit user goal. Return status verified, failed, or uncertain and reason citing evidence. Verified only when the requested final result is visible; no guessing from prior actions."
         else:
             instruction = ("Compare BEFORE and CURRENT images and the expected result. Return status verified, failed, or uncertain "
-                           "and reason citing the actual change. For text, verify the intended field contains the exact intended value "
+                            "and reason citing the actual change. For replace_line, verify the corrected line is visible and neighboring lines remain intact. For text, verify the intended field contains the exact intended value "
                            "or inserted substring and no duplicate old text. For focus, look for a caret, selection, or focus indicator "
                            "on the intended control. For wait, verify the expected UI state or report uncertainty. If the wrong control "
                            "opened or focused, or text is wrong, report failed. If no result can be seen, report uncertain.")
         parts += [{"type":"text","text":instruction},{"type":"text","text":"BEFORE" if after is not None else "CURRENT"},png_part(before.png)]
         if after is not None:
             parts += [{"type":"text","text":"CURRENT after action"},png_part(after.png)]
-    response=client.chat.completions.create(model=model,response_format={"type":"json_object"},
-        messages=[{"role":"system","content":REVIEW_SYSTEM},{"role":"user","content":parts}])
-    try:
-        result=json.loads(response.choices[0].message.content)
-        if not isinstance(result,dict) or not isinstance(result.get("reason"),str) or not result["reason"].strip():
-            raise ValueError("missing visual evidence")
-        result["reason"]=result["reason"][:500]
-        if stage in ("ground","selection"):
-            if result.get("status") not in ("ready","blocked") or result.get("risk") not in ("normal","irreversible"):
-                raise ValueError("invalid grounding result")
-            if pointer and result["status"]=="ready":
-                for xkey,ykey in zip(keys[::2],keys[1::2]):
-                    x,y=result.get(xkey),result.get(ykey)
-                    if type(x) is float and math.isfinite(x) and x.is_integer(): x=int(x)
-                    if type(y) is float and math.isfinite(y) and y.is_integer(): y=int(y)
-                    crop.point(x,y)
-                    x,y=left+round(x/zoom),top+round(y/zoom)
-                    x,y=min(before.width-1,x),min(before.height-1,y)
-                    before.point(x,y)
-                    if abs(x-action[xkey])>145 or abs(y-action[ykey])>145:
-                        raise ValueError("target too far from proposed location; replan")
-                    result[xkey],result[ykey]=x,y
-        elif result.get("status") not in ("verified","failed","uncertain"):
-            raise ValueError("invalid verification result")
-        return result
-    except (ValueError, TypeError, KeyError) as exc:
-        return {"status":"blocked" if stage in ("ground","selection") else "uncertain",
-                "reason":"Could not validate visual review: "+str(exc)[:180],"risk":"irreversible"}
+    # Use a concrete stage-specific response contract. Retry malformed output,
+    # not an actual negative visual decision. Selection inherits the prior risk.
+    example = {"status":"ready" if stage in ("ground","selection") else "verified",
+               "reason":"Specific visible evidence"}
+    if stage == "ground":
+        example["risk"]="normal"
+    if pointer:
+        example.update({k:0 for k in keys})
+    contract = ("Return exactly one JSON object using these field names and enum values. "
+                "Example shape (illustrative values only, inspect the real image): "+json.dumps(example))
+    if stage in ("ground","selection"):
+        contract += " status is ready or blocked."
+        if stage == "ground":
+            contract += " risk is normal or irreversible (required)."
+        else:
+            contract += " risk is optional; if supplied use normal or irreversible."
+    else:
+        contract += " status is verified, failed, or uncertain."
+    if pointer:
+        contract += " Coordinates are crop pixels; null if blocked."
+    # Place the contract before the image sequence to keep the target crop last.
+    parts.insert(1,{"type":"text","text":contract})
+    last_error=""
+    for attempt in range(2):
+        request=list(parts)
+        if attempt:
+            request.insert(2,{"type":"text","text":"Previous review JSON invalid: "+last_error+
+                ". Correct the response format; reassess the images, do not change a negative decision just to pass validation."})
+        response=client.chat.completions.create(model=model,response_format={"type":"json_object"},
+            messages=[{"role":"system","content":REVIEW_SYSTEM},{"role":"user","content":request}])
+        raw=response.choices[0].message.content
+        try:
+            result=json.loads(raw)
+            if not isinstance(result,dict) or not isinstance(result.get("reason"),str) or not result["reason"].strip():
+                raise ValueError("reason must contain visible evidence")
+            result["reason"]=result["reason"][:500]
+            if stage in ("ground","selection"):
+                status=result.get("status")
+                if status not in ("ready","blocked"):
+                    raise ValueError(f"status must be ready or blocked, got {str(status)[:80]}")
+                risk=result.get("risk", action["risk"] if stage=="selection" else None)
+                if risk not in ("normal","irreversible"):
+                    raise ValueError(f"risk must be normal or irreversible, got {str(risk)[:80]}")
+                result["risk"]="irreversible" if action["risk"]=="irreversible" or risk=="irreversible" else "normal"
+                if pointer and status=="ready":
+                    for xkey,ykey in zip(keys[::2],keys[1::2]):
+                        x,y=result.get(xkey),result.get(ykey)
+                        if type(x) is float and math.isfinite(x) and x.is_integer(): x=int(x)
+                        if type(y) is float and math.isfinite(y) and y.is_integer(): y=int(y)
+                        crop.point(x,y)
+                        x,y=left+round(x/zoom),top+round(y/zoom)
+                        x,y=min(before.width-1,x),min(before.height-1,y)
+                        before.point(x,y)
+                        if abs(x-action[xkey])>145 or abs(y-action[ykey])>145:
+                            return {"status":"blocked","reason":"Target too far from proposed location; replan","risk":result["risk"]}
+                        result[xkey],result[ykey]=x,y
+            elif result.get("status") not in ("verified","failed","uncertain"):
+                raise ValueError(f"status must be verified, failed or uncertain, got {str(result.get('status'))[:80]}")
+            return result
+        except (ValueError,TypeError,KeyError) as exc:
+            last_error=str(exc)[:180]
+    return {"status":"blocked" if stage in ("ground","selection") else "uncertain",
+            "reason":f"{stage} review JSON invalid twice: {last_error}. Raw (local preview): {str(raw)[:300]}",
+            "risk":"irreversible"}
 
 
 class InputBackend:
@@ -339,6 +381,14 @@ class InputBackend:
         self.gui.hotkey("command" if sys.platform == "darwin" else "ctrl", "a")
         self.check()
 
+    def select_line(self):
+        self.check()
+        # Home twice handles editors that first jump to the first non-space.
+        self.gui.press("home", presses=2, interval=.05)
+        self.check()
+        self.gui.hotkey("shift", "end")
+        self.check()
+
     def execute(self, action, frame):
         self.check()
         a = action
@@ -375,7 +425,7 @@ class InputBackend:
                 if any(k not in self.gui.KEYBOARD_KEYS for k in keys):
                     raise ValueError("Unsupported keyboard key")
                 self.gui.hotkey(*keys)
-            elif kind in ("type_text", "replace_text"):
+            elif kind in ("type_text", "replace_text", "replace_line"):
                 previous = self.clipboard.paste()
                 self.clipboard.copy(a["text"])
                 try:
@@ -464,7 +514,7 @@ def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40,
                 if outcome["status"]=="verified":
                     return outcome["reason"]
                 return "Stopped: final result not visually verified. "+outcome["reason"]
-            if kind=="replace_text" and review is None:
+            if kind in ("replace_text","replace_line") and review is None:
                 return "Stopped: replacement requires visual selection verification."
             if review is not None and kind!="wait":
                 grounding=review("ground",action,frame,None)
@@ -505,8 +555,11 @@ def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40,
             if stop.is_set():
                 raise Stopped()
             original_frame=frame
-            if kind=="replace_text":
-                backend.select_all()
+            if kind in ("replace_text","replace_line"):
+                if kind=="replace_line":
+                    backend.select_line()
+                else:
+                    backend.select_all()
                 if stop.wait(.3):
                     raise Stopped()
                 selected=capture()
@@ -514,7 +567,12 @@ def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40,
                 if stop.is_set():
                     raise Stopped()
                 if selection["status"]!="ready":
-                    return "Stopped: existing text was not safely selected; no replacement pasted. "+selection["reason"]
+                    failures+=1
+                    recovery="Selection was not verified; no replacement pasted. "+selection["reason"]+". Reinspect the current selection. Focus the exact intended field or line and choose a different local editing action. Do not blindly select all again."
+                    history.append({"action":kind,"target":action["target"],"outcome":"blocked","evidence":selection["reason"]})
+                    if failures>=3:
+                        return "Stopped: existing text was not safely selected; no replacement pasted. "+selection["reason"]
+                    continue
                 if selection["risk"]=="irreversible" and action["risk"]!="irreversible":
                     return "Stopped: selection review identified an irreversible risk; no replacement pasted."
                 fresh=capture()
@@ -542,7 +600,7 @@ def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40,
                     recovery=("Previous action did NOT have a verified result: "+outcome["reason"]+
                               ". Reinspect current screen. Correct the actual problem before continuing; "
                               "do not blindly repeat typing or click another unrelated field.")
-                    if kind in ("type_text","replace_text") and outcome["status"]=="uncertain":
+                    if kind in ("type_text","replace_text","replace_line") and outcome["status"]=="uncertain":
                         return "Stopped: text edit could not be visually verified; inspect the field before retrying. "+outcome["reason"]
                     if failures>=3:
                         return "Stopped: three actions or grounding attempts without verified progress. "+outcome["reason"]
