@@ -129,3 +129,16 @@ def test_model_request_uses_inventory_and_resolves_native_edit():
                            width=100,height=100,catalog=[{"id":"c1","x":50,"y":30,"binding":b}])
     assert plan["catalog_bindings"] == {0:b}
     assert plan["steps"][-1]["text"] == "demo:/output"
+
+
+def test_replacements_expand_before_binding_and_reject_wrong_control():
+    field = {"id": "c1", "x": 50, "y": 30, "binding": binding()}
+    button = {"id": "c2", "x": 90, "y": 60, "binding": dict(binding(), type="Button")}
+    raw = {"steps": [{"kind": "replace", "control_id": "c1", "text": "new name"},
+                     {"kind": "click", "control_id": "c2"}]}
+    plan = cu.resolve_catalog_plan(raw, [field, button], 100, 100)
+    assert [step["kind"] for step in plan["steps"]] == ["click", "key", "type", "click"]
+    assert plan["catalog_bindings"] == {0: field["binding"], 3: button["binding"]}
+    raw["steps"][0]["control_id"] = "c2"
+    with pytest.raises(ValueError, match="editable"):
+        cu.resolve_catalog_plan(raw, [field, button], 100, 100)

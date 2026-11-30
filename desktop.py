@@ -834,7 +834,7 @@ class DesktopAgent:
                 from openai import OpenAI
                 result = ask_model(frames, permission.wrap_client(OpenAI(api_key=key, timeout=60, max_retries=0)), model=model,
                                    context=self.memory.context(question, workspace=workspace),
-                                   question=question, pointer=cursor)
+                                   question=question, pointer=cursor if cursor_region is not None else None)
                 # Never let a model-guessed box override the user's explicitly pointed location.
                 result['region'] = cursor_region
                 result['user_question'] = question
@@ -950,9 +950,9 @@ class DesktopAgent:
             permission.check()
             target = snapshot_target()
             workspace = (self.last_result or {}).get('workspace', '')
-            if workspace and workspace != str(target['pid']) + ':' + str(target['hwnd']):
+            if workspace != str(target['pid']) + ':' + str(target['hwnd']):
                 self.events.put(('guarded_plan', (permission, operation, self._blocked_plan(
-                    'The application changed since the question. Focus the intended application and ask again.'))))
+                    'The observation has no matching live window. Focus the intended application and ask again.'))))
                 self.root.deiconify()
                 return
             logical_size = (self.root.winfo_screenwidth(), self.root.winfo_screenheight())
@@ -971,8 +971,7 @@ class DesktopAgent:
         from PIL import Image
         with Image.open(BytesIO(screenshot)) as img:
             width, height = img.size
-        graph = self.memory.graph()
-        goal = graph.get('explicit_goal', '')
+        goal = self.memory.explicit_goal
         request = (self.last_result or {}).get('user_question', '')
         observation = (self.last_result or {}).get('fix', '') or (self.last_result or {}).get('evidence', '')
         issue = ("Latest request: " + request[:900] + "\nSuggested correction: " + observation[:450]
@@ -1291,7 +1290,7 @@ class DesktopAgent:
         self.memory.record(data)
         self.last_result = data
         offering = (sys.platform == 'win32' and
-                    is_edit_offer_warranted(data, explicit_goal=self.memory.graph().get('explicit_goal', '')))
+                    is_edit_offer_warranted(data, explicit_goal=self.memory.explicit_goal))
         answer = (data.get('reply') or data.get('explanation')
                   or data.get('fix') or 'I cannot confirm what is wrong from this view.')
         self.memory.record_exchange(data.get('user_question', ''), answer, observation=data.get('evidence', ''))

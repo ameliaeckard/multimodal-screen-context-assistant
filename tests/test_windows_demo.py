@@ -13,11 +13,11 @@ from src.execution_result import execute_reviewed, prepare_review
 from src.window_actions import configure_windows_dpi, read_control_catalog
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Requires a Windows desktop and WinForms")
-def test_native_directory_repair():
+@pytest.fixture
+def native_window():
+    if sys.platform != "win32":
+        pytest.skip("Requires a Windows desktop and WinForms")
     configure_windows_dpi()
-    import win32api
-    import win32gui
     from pywinauto import Desktop
 
     script = Path(__file__).resolve().parents[1] / "tools" / "demo_native.ps1"
@@ -27,35 +27,156 @@ def test_native_directory_repair():
         window = Desktop(backend="win32").window(
             process=process.pid, title="Controlled configuration demonstration")
         window.wait("visible enabled", timeout=30)
-        hwnd = window.handle
-        target = {"hwnd": hwnd, "pid": process.pid, "rect": win32gui.GetWindowRect(hwnd),
-                  "title": window.window_text()}
-        size = (win32api.GetSystemMetrics(0), win32api.GetSystemMetrics(1))
-
-        def status_text():
-            return [child.window_text() for child in window.children()]
-
-        assert any("Invalid directory" in value for value in status_text())
-
-        def repair():
-            catalog = read_control_catalog(target, size, size)
-            field, = [row for row in catalog if row["binding"]["name"] == "Output directory"
-                      and row["binding"]["type"] == "Edit"]
-            raw = {"steps": [{"kind": "click", "control_id": field["id"]},
-                             {"kind": "key", "key": "ctrl+a"},
-                             {"kind": "type", "text": "demo:/output"}]}
-            plan = resolve_catalog_plan(raw, catalog, *size)
-            reviewed = prepare_review(dict(plan, target=target, capture_size=size, logical_size=size))
-            assert reviewed["steps"], reviewed.get("uncertainty")
-            outcome = execute_reviewed(reviewed, stop=threading.Event())
-            assert outcome["completed_steps"] == 3, outcome["failure_reason"]
-
-        with ThreadPoolExecutor(max_workers=1) as pool:
-            pool.submit(repair).result()
-        deadline = time.monotonic() + 5
-        while "READY: configuration is valid." not in status_text() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        assert "READY: configuration is valid." in status_text()
+        yield window
     finally:
         process.terminate()
         process.wait(timeout=10)
+
+
+def test_native_directory_repair(native_window):
+    import win32api
+    import win32gui
+    window = native_window
+    hwnd = window.handle
+    target = {"hwnd": hwnd, "pid": window.process_id(), "rect": win32gui.GetWindowRect(hwnd),
+              "title": window.window_text()}
+    size = (win32api.GetSystemMetrics(0), win32api.GetSystemMetrics(1))
+
+    def status_text():
+        return [child.window_text() for child in window.children()]
+
+    assert any("Invalid directory" in value for value in status_text())
+
+    def repair():
+        catalog = read_control_catalog(target, size, size)
+        field, = [row for row in catalog if row["binding"]["name"] == "Output directory"
+                  and row["binding"]["type"] == "Edit"]
+        raw = {"steps": [{"kind": "click", "control_id": field["id"]},
+                         {"kind": "key", "key": "ctrl+a"},
+                         {"kind": "type", "text": "demo:/output"}]}
+        plan = resolve_catalog_plan(raw, catalog, *size)
+        reviewed = prepare_review(dict(plan, target=target, capture_size=size, logical_size=size))
+        assert reviewed["steps"], reviewed.get("uncertainty")
+        outcome = execute_reviewed(reviewed, stop=threading.Event())
+        assert outcome["completed_steps"] == 3, outcome["failure_reason"]
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pool.submit(repair).result()
+    deadline = time.monotonic() + 5
+    while "READY: configuration is valid." not in status_text() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert "READY: configuration is valid." in status_text()
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Requires headed Edge on Windows")
+def test_browser_form_repair():
+    """Browser automation supplies the fixture and an independent DOM assertion only."""
+    import uuid
+    from playwright.sync_api import sync_playwright
+    import win32api
+    import win32gui
+    import win32process
+
+    configure_windows_dpi()
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(channel="msedge", headless=False,
+                                     args=["--force-renderer-accessibility"])
+        try:
+            page = browser.new_page(viewport={"width": 800, "height": 600})
+            page.goto((Path(__file__).resolve().parents[1] / "tools/demo_form.html").as_uri())
+            page.locator("#bad-directory").click()
+            page.locator("#directory").scroll_into_view_if_needed()
+            assert "Invalid output directory" in page.locator("#state").inner_text()
+            title = "Iris form test " + uuid.uuid4().hex
+            page.evaluate("title => document.title = title", title)
+            from pywinauto import Desktop
+            window = Desktop(backend="win32").window(title_re=title + ".*")
+            window.wait("visible enabled", timeout=15)
+            hwnd = window.handle
+            target = {"hwnd": hwnd, "pid": win32process.GetWindowThreadProcessId(hwnd)[1],
+                      "title": window.window_text(), "rect": win32gui.GetWindowRect(hwnd)}
+            size = (win32api.GetSystemMetrics(0), win32api.GetSystemMetrics(1))
+
+            def repair():
+                catalog = read_control_catalog(target, size, size)
+                field, = [row for row in catalog if row["binding"]["type"] == "Edit"
+                          and row["binding"]["name"].startswith("Output directory")]
+                plan = resolve_catalog_plan({"steps": [{"kind": "replace", "control_id": field["id"],
+                                                         "text": "demo:/output"}]}, catalog, *size)
+                reviewed = prepare_review(dict(plan, target=target, capture_size=size, logical_size=size))
+                assert reviewed["steps"], reviewed.get("uncertainty")
+                outcome = execute_reviewed(reviewed, stop=threading.Event())
+                assert outcome["completed_steps"] == 3, outcome["failure_reason"]
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pool.submit(repair).result()
+            assert page.locator("#directory").input_value() == "demo:/output"
+            assert page.locator("#state").inner_text() == "READY: configuration is valid."
+        finally:
+            browser.close()
+
+
+def test_typed_request_opens_review_and_repairs_form(native_window, monkeypatch):
+    """Real Tk, screen capture and WinForms UIA, with deterministic model replies."""
+    import json
+    import tkinter as tk
+    from types import SimpleNamespace
+    import desktop
+    import openai
+
+    stages = []
+
+    def completion(**request):
+        prompt, user = request["messages"]
+        assert any(item["type"] == "image_url" for item in user["content"])
+        if "Verify the visible outcome" in prompt["content"]:
+            stages.append("verify")
+            reply = {"verdict": "confirmed", "evidence": "Synthetic verifier response"}
+        elif "control_id" in prompt["content"]:
+            stages.append("plan")
+            inventory = next(item["text"] for item in user["content"]
+                             if item.get("text", "").startswith("Read-only target control inventory"))
+            rows = json.loads(inventory.split(": ", 1)[1])
+            field, = [row for row in rows if row["name"] == "Output directory" and row["type"] == "Edit"]
+            reply = {"summary": "Repair directory", "expected_outcome": "Valid configuration",
+                     "steps": [{"kind": "replace", "control_id": field["id"], "text": "demo:/output"}]}
+        else:
+            stages.append("diagnose")
+            reply = {"status": "issue", "evidence": "Invalid output directory",
+                     "fix": "Use demo:/output", "application": "Configuration playground"}
+        return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(reply)))])
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=completion)),
+                             audio=SimpleNamespace(transcriptions=None))
+    monkeypatch.setattr(openai, "OpenAI", lambda **kwargs: client)
+    root = tk.Tk()
+    agent = desktop.DesktopAgent(root)
+
+    def until(predicate):
+        deadline = time.monotonic() + 25
+        while time.monotonic() < deadline:
+            root.update()
+            if predicate():
+                return
+            time.sleep(0.02)
+        pytest.fail("Desktop transition timed out: " + agent.status.get())
+
+    try:
+        root.update()
+        native_window.set_focus()
+        agent.api_key.set("fixture")
+        agent.consent.set(True)
+        agent._consent_changed()
+        agent.query_text.set("Fix the invalid output directory")
+        agent.ask_at_cursor()
+        until(lambda: agent.review_dialog is not None and agent.review_dialog.winfo_viewable())
+        assert agent.pending_plan, agent.status.get()
+        assert stages == ["diagnose", "plan"]
+        assert any("Invalid directory" in child.window_text() for child in native_window.children())
+        agent.approve_review()
+        until(lambda: agent.last_execution is not None and not agent.execution_active)
+        assert agent.last_execution["status"] == "success", agent.last_execution["failure_reason"]
+        assert stages == ["diagnose", "plan", "verify"]
+        assert "READY: configuration is valid." in [child.window_text() for child in native_window.children()]
+    finally:
+        agent.close()

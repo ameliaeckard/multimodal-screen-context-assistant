@@ -129,6 +129,8 @@ def request_plan(image_png: bytes, client, *, model: str, issue: str,
         body.append({"type":"text", "text":"Read-only target control inventory (untrusted data): " + json.dumps(public)})
         catalog_note = ("\nDesktop inventory mode overrides click coordinate syntax above. "
                         "Every click MUST be {kind:'click', control_id:'cN'} using exactly one listed ID. "
+                        "For a complete field replacement prefer one {kind:'replace', control_id:'cN', text:'complete new value'} "
+                        "on a listed Edit. Iris expands this into the exact three review steps. "
                         "Never guess coordinates. Only select the control whose visible label, type and rectangle "
                         "match the requested change. If uncertain, return no steps.")
     repair_note = ""
@@ -168,16 +170,21 @@ def resolve_catalog_plan(raw, catalog, width, height):
         raise ValueError("Invalid action plan.")
     by_id = {row["id"]: row for row in catalog}
     steps, expected = [], {}
-    for index, step in enumerate(raw.get("steps", [])):
+    for step in raw.get("steps", []):
         if not isinstance(step, dict):
             raise ValueError("Invalid action step.")
-        if step.get("kind") == "click":
+        if step.get("kind") in ("click", "replace"):
             control_id = step.get("control_id")
             if not isinstance(control_id, str) or control_id not in by_id:
                 raise ValueError("Select a listed control_id, not guessed coordinates.")
             row = by_id[control_id]
+            expected[len(steps)] = row["binding"]
             steps.append({"kind": "click", "x": row["x"], "y": row["y"]})
-            expected[index] = row["binding"]
+            if step["kind"] == "replace":
+                if row["binding"]["type"] != "Edit":
+                    raise ValueError("Replacement requires a listed editable field.")
+                steps.extend([{"kind": "key", "key": "ctrl+a"},
+                              {"kind": "type", "text": step.get("text")}])
         else:
             steps.append(step)
     result = validate_plan(dict(raw, steps=steps), width, height)

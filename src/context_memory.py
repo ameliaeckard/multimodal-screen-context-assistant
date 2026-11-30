@@ -96,6 +96,11 @@ class SessionMemory:
         while len(self._contexts) > 8:
             self._contexts.popitem(last=False)
 
+    @property
+    def explicit_goal(self):
+        with self._lock:
+            return self._explicit_goal
+
     def note_user_goal(self, utterance: str) -> None:
         """Give explicit change requests priority over old observed errors.
 
@@ -151,7 +156,8 @@ class SessionMemory:
                     continue
                 corpus = (event.task + " " + event.application + " " + event.evidence).lower()
                 overlap = len(terms & set(_WORDS.findall(corpus)))
-                if event.task_id != selected and not (overlap >= 2 or explicit_history and overlap >= 1):
+                if (event.task_id != selected and not (active_task is None and overlap >= 2)
+                        and not (explicit_history and overlap >= 1)):
                     continue
                 score = event.importance + overlap * 2.5 - age_hours * 0.25 + (4 if event.task_id == selected else 0)
                 ranked.append((score, event.when, event))
