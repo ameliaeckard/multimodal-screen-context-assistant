@@ -1,8 +1,7 @@
-"""Opt-in offline Vosk listening and local text-to-speech.
-
-Voice is half-duplex: pause recognition during model processing and speech
-playback so Iris does not transcribe itself. Imports have no microphone effects.
-"""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Handles optional offline wake-word recognition and speech output. It manages microphone and speaking workers.
+# -------------------------
 from __future__ import annotations
 
 import json
@@ -18,7 +17,6 @@ END_CONVERSATION = object()
 
 
 def is_signoff(utterance: str) -> bool:
-    """Only close on a brief, standalone farewell, not a passing mention."""
     normalized = " ".join(re.findall(r"[a-z0-9]+", utterance.lower().replace("’", "").replace("\x27", "")))
     return normalized in {
         "thank you", "thanks", "thank you iris", "thanks iris",
@@ -105,11 +103,9 @@ class VoiceListener:
         self.thread.start()
 
     def suspend(self) -> None:
-        """Stop recognizing while thinking or speaking."""
         self.paused.set()
 
     def resume(self, *, follow_up: bool = True) -> None:
-        """After speech, open a short follow-up window without saying Iris again."""
         if follow_up:
             self.detector.arm()
         else:

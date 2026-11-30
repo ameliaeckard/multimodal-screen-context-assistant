@@ -1,4 +1,7 @@
-"""Generate tables and figures only from recorded evaluation outputs."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Builds summaries and plots from measured evaluation runs. It separates synthetic fixtures from publishable results.
+# -------------------------
 import argparse
 import json
 from pathlib import Path

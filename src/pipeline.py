@@ -1,4 +1,7 @@
-"""Reusable frame, audio, and timeline helpers. Requires ffmpeg and ffprobe."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Extracts audio and sampled frames using local FFmpeg tools. It aligns timestamped speech with visual evidence.
+# -------------------------
 from __future__ import annotations
 from pathlib import Path
 import base64

@@ -1,115 +1,46 @@
-# Multimodal Screen-Context Assistant
+# Iris · Multimodal Screen-Context Assistant
 
-Native, opt-in screen-aware desktop prototype plus a separate screen-recording
-analysis pipeline.
+Iris watches the primary screen, notices visible issues, answers questions, and performs requested work with real mouse and keyboard input. The only remote service used by Iris is OpenAI for vision and audio understanding. No application integrations, accessibility-control binding, browser automation, or direct edits to user files.
 
-## Run the native desktop assistant (Windows)
+## Setup and run
 
-```powershell
-git clone https://github.com/ameliaeckard/multimodal-screen-context-assistant.git
-cd multimodal-screen-context-assistant
-py -m pip install -r requirements-desktop.txt
-py desktop.py
-```
+Use Python 3.11 and install FFmpeg/FFprobe for recording analysis.
 
-Set `OPENAI_API_KEY` or enter a key in the app. Explicitly allow screen capture.
-The desktop UI can watch for visible issues, retain a bounded task context in RAM,
-answer questions about the area near the pointer, show a side bubble and issue
-highlight, propose grouped GUI actions for your approval, and check outcomes.
-**No clicks or typing occur until the user approves the full action plan.**
+~~~bash
+python -m pip install -r requirements-desktop.txt
+python desktop.py
+~~~
 
-Offline **two-way conversation with Iris** is optional (`requirements-voice.txt`, local Vosk model, local pyttsx3 speech). Point at the screen, ask a question, hear a spoken response, then ask follow-ups without repeating her name for roughly 35 seconds. Microphone recognition pauses during speech; this is not full-duplex voice. Say "Thank you, that's all" or "That's it" to end the follow-up window and return to Iris-only wake listening. Unsafe or unsupported model-proposed shortcuts trigger one safe retry, then a non-executable explanation if the proposal is still invalid.
-An optional local MCP stdio adapter uses `requirements-mcp.txt` and
-`python -m src.mcp_server`. It previews plans only; standalone execution is
-unsupported because it does not bind a reviewed target window.
+On Windows, use 'py' instead of 'python' if needed. Set OPENAI_API_KEY or enter it in Iris, and enable screen/recording upload consent. On macOS, grant Screen Recording, Accessibility, and Input Monitoring to the terminal or Python process. Linux requires a graphical X11 session, a working screenshot backend (such as scrot), and xclip or xsel for clipboard input; Wayland may not permit global input.
 
-See [full Windows setup, controls, limitations and tests](README_DESKTOP.md).
+## Use
 
-## Screen-recording analysis (original pipeline)
+- Type a goal and choose **Do task**; switch to the target application within two seconds. Iris observes, chooses one action, executes, and observes again (40-step default). It can navigate, scroll, click, type multiline text, and use ordinary keyboard shortcuts.
+- **Ask** analyzes the screen without acting. **Watch** notices visible tracebacks, failed builds, red squiggles, and form errors. Choose **Fix it** on the issue notification to start a task.
+- Irreversible actions require a visible confirmation. Use **Ctrl+Alt+Shift+Enter** to approve the displayed action; **Ctrl+Alt+Shift+S** or floating **STOP** cancels. If the screen changes significantly during confirmation, Iris stops instead of acting on stale coordinates.
+- **Open recording** extracts frames and a Whisper transcript. Relevant recording frames and bounded session context remain in memory until cleared. The recording itself is not modified.
+- Optional voice: install requirements-voice.txt, extract a local Vosk model, set SCREEN_CONTEXT_VOSK_MODEL to its directory, and turn Voice on. The default wake phrase is "Iris".
 
-Install Python 3.10+, FFmpeg and the core requirements:
+## Research and tests
 
-```powershell
-py -m pip install -r requirements.txt
-streamlit run app.py
-```
+~~~bash
+python -m pip install -r requirements.txt -r requirements-desktop.txt
+python -m pytest -q
+python tools/demo_app.py
+~~~
 
-The recording and Streamlit demos are separate and remain read-only.
-Model analysis requires a key and user-approved media uploads.
+The local form is a safe fixture. Check actual desktop actions manually on Windows and macOS. The original read-only recording analysis is available with 'streamlit run app.py' and notebooks/screen_context_template.ipynb.
 
-## Tests
+The evaluation examples are schemas, not collected data. Copy examples into ignored evaluation/data/, replace placeholders with consented, independently labeled inputs, and dry-run the experiment before enabling paid requests:
 
-```powershell
-py -m pip install -r requirements.txt -r requirements-desktop.txt
-py -m pytest -v --junitxml=test-results.xml
-```
+~~~bash
+python -m evaluation.run --manifest evaluation/data/manifest.json --experiment detection --models gpt-4o gpt-4o-mini --repeats 2
+python -m evaluation.recording_ablation --help
+python -m evaluation.report --help
+~~~
 
-A vision model cannot guarantee detection or diagnosis of every error.
-Voice, overlays, real screen capture, and mouse automation also require
-manual validation on Windows. The blue agent cursor is a visual marker,
-not a second independent operating-system pointer.
+Use --execute and --max-calls only after reviewing the request budget. Store raw outputs under ignored evaluation/results/; publish aggregate anonymized results only. The CSV templates support human judgments and interaction measurements. Do not invent research results.
 
-### Reviewed voice editing
+## Known limits
 
-For a relevant spoken request, Iris explains the proposed change and
-prepares an action plan. Review every step in the desktop dialog, then
-**say "yes" to approve** or "no" to cancel. A spoken yes without the
-displayed review never executes mouse or keyboard changes. Plans can
-contain up to 128 reviewed steps (not the previous six-step limit);
-new work requires a new approved batch. Iris minimizes its main
-window during execution and exposes a floating STOP button.
-
-
-## Research and submission
-
-The research question is whether visual context, cursor grounding, and selective
-session memory improve desktop issue detection and assistance while retaining
-explicit user control. The system uses pretrained vision-language models; it
-does not train a new computer vision model.
-
-- [Architecture](docs/ARCHITECTURE.md)
-- [Evaluation protocol and commands](docs/EVALUATION.md)
-- [Evaluation runner and templates](evaluation/README.md)
-- [Manual verification checklist](docs/MANUAL_TESTING.md)
-- [Final demonstration](docs/DEMONSTRATION.md)
-- [Limitations](docs/LIMITATIONS.md)
-- [Final status and remaining work](docs/FINAL_STATUS.md)
-
-The evaluation runner defaults to a dry run. Actual model experiments require
-explicit opt-in, a user-provided dataset and an API-call cap. No experimental
-results are claimed until measurements are collected.
-
-
-## Release validation
-
-The controlled form provides safe, repeatable errors independently of Iris:
-
-```powershell
-py tools/demo_app.py
-py tools/demo_app.py --native
-```
-
-The native alternative requires Windows PowerShell and standard WinForms.
-Neither demo is specially recognized by Iris. See [tools/README.md](tools/README.md).
-
-The recording notebook is at [notebooks/screen_context_template.ipynb](notebooks/screen_context_template.ipynb).
-The original recording and read-only live demos remain available with
-`streamlit run app.py` and `streamlit run live_demo.py`; install core
-requirements and FFmpeg first (Tesseract is optional for local OCR).
-AI recording analysis requires separate upload consent. To verify the release
-without paid model calls:
-
-```powershell
-py -m pytest -v --junitxml=test-results.xml
-py -m pytest tests/test_release_evaluation.py -v
-py tools/demo_app.py --print-path
-```
-
-Research data: follow [evaluation/DATASET.md](evaluation/DATASET.md).
-Generate figures only from measured results with `py -m evaluation.report --help`.
-The current status and mandatory remaining verification are in
-[docs/FINAL_STATUS.md](docs/FINAL_STATUS.md).
-
-## Final presentation and evaluation handoff
-
-See [slide alignment](docs/PRESENTATION_ALIGNMENT.md), [final status](docs/FINAL_STATUS.md), [manual testing](docs/MANUAL_TESTING.md), and [recording modality ablation](docs/EVALUATION.md#g-recording-modality-ablation). Windows is the target desktop demo; macOS read-only compatibility is unverified. Use exact CI results and real observed research measurements, not placeholder results.
+The blue buddy cursor is a visual marker, not a second OS pointer. Actual mouse and keyboard input are synthesized on the primary display; do not compete for the pointer during execution. Retina and downscaled screenshots use a uniform coordinate mapping; mixed-DPI secondary displays are unsupported. The model can misunderstand screens or miss an irreversible action, so confirmation is not a guarantee. Use test accounts and non-sensitive data; never expose credentials on a captured screen. A stop request prevents further input but cannot undo an action already issued or cancel an in-flight network response. Clipboard typing requires a working clipboard and restores text only. Physical desktop behavior and OS permissions require real-machine testing.

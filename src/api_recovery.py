@@ -1,4 +1,7 @@
-"""Bounded, credential-free error classification for interactive API calls."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Classifies processing errors for user-facing recovery messages. It avoids exposing sensitive details.
+# -------------------------
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime

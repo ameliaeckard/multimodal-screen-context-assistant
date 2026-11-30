@@ -1,7 +1,7 @@
-"""End-to-end orchestration for the screen-context assistant prototype.
-
-Offline preview does not claim to detect errors. LLM analysis requires an API key.
-"""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Processes recordings into multimodal reports and follow-up answers. It calls OpenAI for vision analysis and transcription.
+# -------------------------
 from __future__ import annotations
 
 import json
@@ -146,7 +146,6 @@ def follow_up(bundle: dict, question: str, client: Any, *, model: str = 'gpt-4o'
 
 
 def export_report(bundle: dict) -> dict:
-    """Remove local file paths and image bytes from a shareable JSON report."""
     return {'duration_seconds':bundle['duration'],'audio_present':bundle['audio_present'],
             'transcription_timing':bundle.get('transcription_timing','none'),
             'frame_timestamps': [f['t'] for f in bundle['frames']],

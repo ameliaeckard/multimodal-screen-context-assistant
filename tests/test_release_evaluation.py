@@ -1,4 +1,7 @@
-"""Synthetic software fixtures only, never research measurements."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests research evaluation reproducibility and output. It runs without paid model calls.
+# -------------------------
 import csv
 import json
 from types import SimpleNamespace

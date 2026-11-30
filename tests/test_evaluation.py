@@ -1,3 +1,7 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests research evaluation metrics. It uses known numerical examples.
+# -------------------------
 from evaluation.metrics import detection_metrics, episode_metrics, consistency, iou
 
 

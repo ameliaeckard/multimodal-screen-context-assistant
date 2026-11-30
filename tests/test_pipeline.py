@@ -1,3 +1,7 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests frame selection and transcript alignment. The fixtures run locally.
+# -------------------------
 from src.pipeline import align_segments, frames_near, stamp
 
 def test_align_segments():

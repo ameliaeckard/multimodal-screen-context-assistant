@@ -1,4 +1,7 @@
-"""Opt-in screen observer with contextual memory, voice and approved desktop actions."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Runs the native Iris interface and coordinates screen observation, optional voice, and visual computer use. It retains bounded session context and recording evidence.
+# -------------------------
 from __future__ import annotations
 
 import ast
@@ -18,47 +21,14 @@ from tkinter import filedialog, scrolledtext, ttk
 from typing import Any
 
 from src.context_memory import SessionMemory
-from src.capture_permission import CapturePermission
 from src.voice import VoiceListener, SpeechOutput
-from src.visual_focus import focused_capture, external_pointer
-from src.api_recovery import classify_failure
+from src.visual_focus import focused_capture
 
 DEFAULT_MODEL = os.getenv('SCREEN_CONTEXT_MODEL', 'gpt-4o')
-# Vision-capable OpenAI models offered in the Model dropdown; the UI defaults to gpt-4o.
-MODEL_CHOICES = ('gpt-4o', 'gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'gpt-5', 'gpt-5-mini')
-UI_DEFAULT_MODEL = 'gpt-4o'
-DEFAULT_SCREEN_FPS = 0.2  # One observation opportunity every five seconds.
 DEFAULT_VIDEO_FPS = 0.5
 RECHECK_UNCHANGED_SECONDS = 45
 MAX_VIDEO_FRAMES = 12
 
-
-def capture_interval_seconds(fps: float) -> float:
-    """Translate a screen sampling rate to seconds; reject invalid values."""
-    if not 0.1 <= fps <= 1.0:
-        raise ValueError('Screen capture rate must be between 0.1 and 1.0 FPS.')
-    return 1.0 / fps
-
-
-def format_watch_interval(seconds: float) -> str:
-    """One-decimal label, without a trailing .0."""
-    text = f'{round(float(seconds), 1):.1f}'.rstrip('0').rstrip('.')
-    return f'{text}s'
-
-
-def scale_mask(mask: tuple, logical_size: tuple[int, int],
-               image_size: tuple[int, int]) -> tuple:
-    """Map Tk rectangles onto a screenshot that may be DPI-scaled."""
-    sw, sh = logical_size
-    iw, ih = image_size
-    boxes = tuple(mask)
-    if min(sw, sh, iw, ih) <= 0 or (sw, sh) == (iw, ih):
-        return boxes
-    return tuple(
-        (round(left * iw / sw), round(top * ih / sh),
-         round(right * iw / sw), round(bottom * ih / sh))
-        for left, top, right, bottom in boxes
-    )
 
 SYSTEM_PROMPT = """You are an application-agnostic screen and screen-recording issue detector.
 Your job is to OBSERVE proactively when no user question exists. When a user asks a question or requests a change, that LATEST EXPLICIT REQUEST is the primary task. Inspect all supplied images carefully.
@@ -187,23 +157,6 @@ def ask_model(frames: list[tuple[str, bytes, str]], client: Any,
     return incorporate_syntax_check(result) if len(frames) == 1 else dict(result, syntax_hint='')
 
 
-def capture_png(mask: tuple[int, int, int, int] | None = None,
-                 *, logical_size: tuple[int, int] | None = None) -> bytes:
-    """Capture primary display at full resolution. Optional mask covers this app window."""
-    from PIL import ImageGrab, ImageDraw
-    screenshot = ImageGrab.grab().convert('RGB')
-    if mask:
-        # Exclude this application's own windows from observations.
-        masks = [mask] if len(mask) == 4 and isinstance(mask[0], int) else mask
-        if logical_size:
-            masks = scale_mask(tuple(masks), logical_size, screenshot.size)
-        for rectangle in masks:
-            ImageDraw.Draw(screenshot).rectangle(rectangle, fill='white')
-    buffer = BytesIO()
-    screenshot.save(buffer, format='PNG')
-    return buffer.getvalue()
-
-
 def difference_score(previous: bytes | None, current: bytes) -> float:
     """Mean grayscale difference of two small previews. Used only to avoid repeat billing."""
     if previous is None:
@@ -257,7 +210,6 @@ def analyze_video(video_path: Path, client: Any, *, model: str = DEFAULT_MODEL,
 
 
 
-from tkinter import messagebox
 from src.agent import client_from_key
 from src.computer_use import InputBackend, capture_screen, model_action, run_agent
 from src.desktop_overlay import DesktopOverlay
@@ -277,6 +229,8 @@ class DesktopAgent:
         self.watching = False
         self.previous = None
         self.last_check = 0
+        self.last_attempt = 0
+        self.speaker = SpeechOutput()
         self.issue = ""
         self.voice = None
         self.listener = None
@@ -353,6 +307,22 @@ class DesktopAgent:
                 self.events.put(("finish", None))
         threading.Thread(target=worker, daemon=True).start()
 
+    def ensure_hotkeys(self):
+        try:
+            from pynput import keyboard
+            if self.listener is None or not self.listener.is_alive():
+                self.listener = keyboard.GlobalHotKeys({
+                    '<ctrl>+<alt>+<shift>+s': self.stop.set,
+                    '<ctrl>+<alt>+<shift>+enter': self.approve.set,
+                })
+                self.listener.start()
+            if not self.listener.is_alive():
+                raise RuntimeError('Global hotkey listener unavailable')
+            return True
+        except Exception as exc:
+            self.status.set('Cannot start global hotkey: ' + type(exc).__name__)
+            return False
+
     def start_task(self, goal=None):
         goal = (goal or self.query.get()).strip()
         if self.busy or not goal:
@@ -360,18 +330,7 @@ class DesktopAgent:
         settings = self.settings()
         if not settings:
             return
-        try:
-            from pynput import keyboard
-            if self.listener is None:
-                self.listener = keyboard.GlobalHotKeys({
-                    "<ctrl>+<alt>+<shift>+s": self.stop.set,
-                    "<ctrl>+<alt>+<shift>+enter": self.approve.set,
-                })
-                self.listener.start()
-                if not self.listener.is_alive():
-                    raise RuntimeError("Global hotkey listener unavailable")
-        except Exception as exc:
-            self.status.set("Cannot start global stop hotkey: " + type(exc).__name__)
+        if not self.ensure_hotkeys():
             return
         self.watching = False
         self.memory.note_user_goal(goal)
@@ -414,17 +373,22 @@ class DesktopAgent:
         context = self.memory.context(question) + "\n" + self.transcript
         def work():
             import pyautogui
-            if self.stop.wait(.35):
+            if self.stop.wait(.35 if watch else 1.5):
                 return
             frame = capture_screen(pyautogui)
             if watch and difference_score(self.previous, frame.png) < .6 and time.monotonic() - self.last_check < RECHECK_UNCHANGED_SECONDS:
                 return
             self.previous, self.last_check = frame.png, time.monotonic()
-            report = ask_model([*self.recording, ("current screen", frame.png, "image/png")], client,
-                model=model, question=question, context=context,
-                audio_transcript=self.transcript, pointer=tuple(pyautogui.position()))
+            frames = [*self.recording, ("current screen", frame.png, "image/png")]
+            pointer = tuple(pyautogui.position())
+            if question and 0 <= pointer[0] < frame.logical_width and 0 <= pointer[1] < frame.logical_height:
+                crop, _ = focused_capture(frame.png, pointer, (frame.logical_width, frame.logical_height))
+                frames.append(("cursor-focused region", crop, "image/png"))
+            report = ask_model(frames, client, model=model, question=question, context=context,
+                audio_transcript=self.transcript, pointer=pointer if question else None)
             if not self.stop.is_set():
-                self.events.put(("observation", (report, watch)))
+                self.events.put(("observation", (report, watch, question)))
+        self.last_attempt = time.monotonic()
         self.start_worker(work, hide=True)
 
     def ask(self):
@@ -435,7 +399,8 @@ class DesktopAgent:
             self.watching = False
             self.stop.set()
             self.status.set("Watch off.")
-        elif self.settings() and not self.busy:
+        elif self.settings() and not self.busy and self.ensure_hotkeys():
+            self.stop.clear()
             self.watching = True
             self.status.set("Watching for visible errors.")
             self.root.withdraw()
@@ -443,7 +408,7 @@ class DesktopAgent:
 
     def fix_issue(self):
         if self.issue:
-            self.start_task("Fix the visible issue: " + self.issue)
+            self.start_task("Fix the visible error that prompted the Iris notification. Inspect the current screen and use the notification only as historical evidence.")
 
     def open_video(self):
         if self.busy:
@@ -465,10 +430,13 @@ class DesktopAgent:
         if self.voice and self.voice.running:
             self.voice.stop()
             self.voice = None
+            self.speaker.stop()
             self.status.set("Voice off.")
             return
         try:
-            self.voice = VoiceListener(lambda q: self.events.put(("voice", q)))
+            self.voice = VoiceListener(lambda q: self.events.put(("voice", q)),
+                lambda status: self.events.put(("voice_status", status)),
+                on_end=lambda: self.events.put(("voice_end", None)))
             self.voice.start()
             self.status.set("Voice on. Use configured wake phrase.")
         except Exception as exc:
@@ -480,6 +448,7 @@ class DesktopAgent:
             self.memory.clear()
             self.recording, self.transcript, self.previous = (), "", None
             self.issue = ""
+            self.overlay.dismiss()
             self.display("Session cleared.")
 
     def poll(self):
@@ -498,21 +467,35 @@ class DesktopAgent:
             elif kind == "result":
                 self.display(data)
                 self.status.set(data)
-            elif kind == "recording":
+            elif kind == "recording" and not self.stop.is_set():
                 self.recording = tuple(data.pop("recording_frames", ()))
                 self.transcript = data.get("audio_transcript", "")[:12000]
                 self.display(data.get("explanation") or data.get("reply") or data.get("evidence", ""))
                 self.memory.record(data)
-            elif kind == "observation":
-                report, watch = data
+            elif kind == "observation" and not self.stop.is_set():
+                report, watch, question = data
                 self.memory.record(report)
+                if question:
+                    answer = report.get("reply") or report.get("explanation") or report.get("evidence", "")
+                    self.memory.record_exchange(question, answer, observation=report.get("evidence", ""))
+                    if self.voice and self.voice.running and answer:
+                        self.voice.suspend()
+                        self.speaker.speak(answer, lambda: self.events.put(("speech_done", None)))
                 self.display(report.get("reply") or report.get("explanation") or report.get("evidence", ""))
                 if report.get("status") in ("issue", "possible") and report.get("evidence"):
                     self.issue = report["evidence"] + " " + report.get("fix", "")
+                    if watch:
+                        self.watching = False
                     self.overlay.notify("Iris noticed something", self.issue, report.get("region"))
+            elif kind == "voice_status":
+                self.status.set(data)
+            elif kind == "voice_end":
+                self.memory.end_conversation()
+            elif kind == "speech_done" and self.voice:
+                self.voice.resume()
             elif kind == "voice" and not self.busy:
                 self.query.set(data)
-                if data.lower().startswith(("fix ", "edit ", "create ", "change ", "fill ", "send ")):
+                if re.search(r"\b(fix|edit|create|change|fill|send|update|replace|add|remove|delete|submit)\b", data, re.I) and not re.match(r"^(why|what|how|where)\b", data, re.I):
                     self.start_task(data)
                 else:
                     self.ask()
@@ -528,7 +511,7 @@ class DesktopAgent:
             self.watching = False
             self.overlay.hide_stop()
             self.root.deiconify()
-        if self.watching and not self.busy and time.monotonic() - self.last_check >= 5:
+        if self.watching and not self.busy and time.monotonic() - self.last_attempt >= 5:
             self.observe(watch=True)
         self.root.after(40, self.poll)
 
@@ -538,6 +521,7 @@ class DesktopAgent:
             self.listener.stop()
         if self.voice:
             self.voice.stop()
+        self.speaker.stop()
         self.root.destroy()
 
 

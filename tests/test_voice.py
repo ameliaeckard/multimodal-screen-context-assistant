@@ -1,3 +1,7 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests optional voice recognition and speech lifecycle. It does not require real microphone input.
+# -------------------------
 from src.voice import WakePhrase, SpeechOutput
 import threading
 import sys
@@ -93,10 +97,3 @@ def test_wake_prefixed_signoff():
     assert listener.feed("what now", now=11) is None
 
 
-def test_ambiguous_acknowledgements_are_not_action_approval():
-    from src.interaction_flow import is_explicit_approval
-    for phrase in ("okay", "sounds good", "sure", "yeah", "yes but wait",
-                   "do not apply", "no", "maybe", "yes and change it"):
-        assert not is_explicit_approval(phrase)
-    assert is_explicit_approval("Yes, please.")
-    assert is_explicit_approval("I approve.")

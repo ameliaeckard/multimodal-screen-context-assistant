@@ -1,3 +1,7 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests cursor region and image mapping. It uses synthetic frames.
+# -------------------------
 from io import BytesIO
 from PIL import Image
 import pytest

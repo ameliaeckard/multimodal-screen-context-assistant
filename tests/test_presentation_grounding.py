@@ -1,4 +1,7 @@
-"""Synthetic pointer and scaling checks; no claims of physical alignment."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests cursor-grounded visual crop mapping. It checks synthetic logical and physical screen sizes.
+# -------------------------
 import pytest
 from src.visual_focus import external_pointer, focus_region, normalized_region
 

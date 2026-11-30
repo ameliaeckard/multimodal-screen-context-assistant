@@ -1,7 +1,9 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Lists research, test, and optional recording-interface dependencies. Desktop dependencies are maintained separately.
+# -------------------------
 -r requirements-common.txt
 nbformat>=5.9
 matplotlib>=3.8
 pytest>=8.0
 streamlit>=1.39,<2
-mss>=9,<11
-pytesseract>=0.3.10,<1

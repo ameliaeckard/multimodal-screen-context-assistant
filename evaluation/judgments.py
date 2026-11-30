@@ -1,4 +1,7 @@
-"""Aggregate human annotations without silently resolving disagreement."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Aggregates human judgments and interaction metrics. It validates labels and handles unscored observations.
+# -------------------------
 from collections import defaultdict
 from itertools import combinations
 import csv

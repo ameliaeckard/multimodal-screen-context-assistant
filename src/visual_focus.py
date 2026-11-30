@@ -1,8 +1,7 @@
-"""Ground a user-pointed question to the cursor and the captured screen.
-
-Tk pointer coordinates may be logical pixels on a DPI-scaled Windows desktop,
-while Pillow captures physical pixels. Convert using screen dimensions.
-"""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Maps pointer positions to cropped visual regions. It supports cursor-grounded observations and experiments.
+# -------------------------
 from __future__ import annotations
 from io import BytesIO
 from PIL import Image

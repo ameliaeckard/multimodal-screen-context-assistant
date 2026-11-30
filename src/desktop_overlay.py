@@ -1,4 +1,7 @@
-"""Cross-platform visual buddy marker and user controls."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Draws Iris's visual cursor, issue notification, highlight, and floating safety controls. It uses transient Tk windows rather than a second OS pointer.
+# -------------------------
 import tkinter as tk
 import time
 
@@ -23,6 +26,9 @@ class DesktopOverlay:
         self.confirm_text = tk.Label(self.confirmation, wraplength=430, justify="left", padx=12, pady=12)
         self.confirm_text.pack()
         self.last_issue = ("", 0)
+        self.edges = [self.window() for _ in range(4)]
+        for edge in self.edges:
+            edge.configure(bg="#df9b47")
 
     def window(self):
         window = tk.Toplevel(self.parent)
@@ -55,9 +61,17 @@ class DesktopOverlay:
         self.detail.configure(text=heading + "\n" + detail[:350])
         self.bubble.geometry(f"+{max(0,self.parent.winfo_screenwidth()-340)}+120")
         self.bubble.deiconify()
+        if isinstance(region, list) and len(region) == 4:
+            width, height = self.parent.winfo_screenwidth(), self.parent.winfo_screenheight()
+            l, t, r, b = [round(v * size / 1000) for v, size in zip(region, (width, height, width, height))]
+            for edge, (x, y, w, h) in zip(self.edges, ((l,t,r-l,3),(l,b-3,r-l,3),(l,t,3,b-t),(r-3,t,3,b-t))):
+                edge.geometry(f"{max(1,w)}x{max(1,h)}+{max(0,x)}+{max(0,y)}")
+                edge.deiconify()
 
     def dismiss(self):
         self.bubble.withdraw()
+        for edge in self.edges:
+            edge.withdraw()
 
     def show_confirmation(self, reason):
         self.confirm_text.configure(text="Confirm irreversible action:\n" + reason +

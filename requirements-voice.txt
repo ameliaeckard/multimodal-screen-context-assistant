@@ -1,3 +1,7 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Lists optional local voice and speech dependencies. The desktop can run without them.
+# -------------------------
 vosk>=0.3.45
 sounddevice>=0.5.0
 pyttsx3>=2.98

@@ -1,4 +1,7 @@
-"""Reproducibility metadata without credentials or machine identifiers."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Records reproducibility metadata for evaluation runs. It includes dependency versions and manifest checksums without credentials.
+# -------------------------
 from datetime import datetime, timezone
 import hashlib
 from importlib.metadata import version, PackageNotFoundError
@@ -20,7 +23,7 @@ def collect_metadata(manifest, *, experiment, models, config, trials, planned_ca
     manifest_bytes = manifest.read_bytes()
     raw = json.loads(manifest_bytes)
     deps = {}
-    for package in ("openai", "Pillow", "matplotlib", "numpy", "pytest", "pywinauto", "pywin32"):
+    for package in ("openai", "Pillow", "matplotlib", "numpy", "pytest", "PyAutoGUI", "pynput", "pyperclip"):
         try:
             deps[package] = version(package)
         except PackageNotFoundError:

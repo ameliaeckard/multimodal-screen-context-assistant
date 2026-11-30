@@ -1,4 +1,7 @@
-"""Screen-grounded single-action execution and cancellation."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Implements screenshot-to-action execution, input synthesis, validation, and coordinate mapping. It executes one visual action at a time and stops on cancellation or the step limit.
+# -------------------------
 from __future__ import annotations
 
 import base64
@@ -8,7 +11,6 @@ from io import BytesIO
 import json
 import math
 import sys
-import threading
 from PIL import Image
 
 SYSTEM = """You are Iris, a visual desktop assistant. Follow only the explicit user
@@ -210,6 +212,20 @@ class InputBackend:
         self.check()
 
 
+def same_screen(before, after, action):
+    if (before.width, before.height, before.logical_width, before.logical_height) != (after.width, after.height, after.logical_width, after.logical_height):
+        return False
+    from PIL import ImageChops
+    with Image.open(BytesIO(before.png)) as a, Image.open(BytesIO(after.png)) as b:
+        diff = ImageChops.difference(a.convert("RGB"), b.convert("RGB")).convert("L")
+        if sum(diff.histogram()[12:]) > before.width * before.height * .0005:
+            return False
+        if "x" in action:
+            x, y = action["x"], action["y"]
+            return diff.crop((max(0,x-25), max(0,y-25), min(before.width,x+26), min(before.height,y+26))).getbbox() is None
+        return diff.getbbox() is None
+
+
 def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40, on_step=lambda a: None):
     """Observe, choose, execute and re-observe until done, stopped, or bounded."""
     history = deque(maxlen=10)
@@ -238,7 +254,7 @@ def run_agent(goal, capture, choose, backend, confirm, stop, *, max_steps=40, on
                 if stop.is_set():
                     raise Stopped()
                 fresh = capture()
-                if fresh != frame:
+                if not same_screen(frame, fresh, action):
                     return "Stopped: screen changed during confirmation; request the action again."
             if stop.is_set():
                 raise Stopped()

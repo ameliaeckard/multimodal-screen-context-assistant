@@ -1,2 +1,6 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Lists dependencies shared by recording and desktop pipelines. They provide the OpenAI client and image handling.
+# -------------------------
 openai>=1.60,<3
 Pillow>=10.0

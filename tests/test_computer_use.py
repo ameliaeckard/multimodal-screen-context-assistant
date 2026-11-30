@@ -1,116 +1,125 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests the new visual action loop, coordinate scaling, and cancellation. The model and input backend are mocked without using network or physical hardware.
+# -------------------------
+import json
+import threading
+from io import BytesIO
+from types import SimpleNamespace
 import pytest
-from src.computer_use import validate_plan, describe_step
-from src.context_memory import SessionMemory
+from PIL import Image
+from src.computer_use import ScreenFrame, capture_screen, parse_action, run_agent, InputBackend
 
 
-def test_plan_restricts_actions_and_bounds():
-    good = validate_plan({"summary":"Inspect settings","steps":[
-        {"kind":"click","x":100,"y":50},{"kind":"key","key":"ctrl+a"},
-        {"kind":"type","text":"corrected"},
-        {"kind":"wait","seconds":0.2}]},1920,1080)
-    assert len(good["steps"]) == 4
-    assert "100" in describe_step(good["steps"][0])
-    with pytest.raises(ValueError):
-        validate_plan({"steps":[{"kind":"click","x":4000,"y":22}]},1920,1080)
-    with pytest.raises(ValueError):
-        validate_plan({"steps":[{"kind":"key","key":"ctrl+alt+delete"}]},1920,1080)
-    with pytest.raises(ValueError):
-        validate_plan({"steps":[{"kind":"type","text":"hello\nworld"}]},1920,1080)
-    with pytest.raises(ValueError):
-        validate_plan({"steps":[{"kind":"shell","command":"del /s *"}]},1920,1080)
-    with pytest.raises(ValueError):
-        validate_plan({"steps":[{"kind":"wait","seconds":40}]},1920,1080)
-    with pytest.raises(ValueError):
-        validate_plan({"steps":[{"kind":"scroll","amount":True}]},1920,1080)
+def action(kind, **fields):
+    return json.dumps({"action":kind,"reason":"test action","risk":"normal", **fields})
 
 
-def test_memory_does_not_save_screen_transcript():
-    memory = SessionMemory(max_events=2)
-    memory.record({"status":"issue","task":"Edit report",
-                   "evidence":"Validation error",
-                   "screen_text":"PRIVATE FULL SCREEN CONTENT"})
-    assert "Validation error" in memory.context("report")
-    assert "PRIVATE FULL SCREEN CONTENT" not in str(memory.graph())
-
-def test_normalized_shortcuts_stay_allowlisted():
-    from src.computer_use import normalize_shortcut
-    assert normalize_shortcut("CONTROL + A") == "ctrl+a"
-    for shortcut in ("ctrl+s", "Escape", "ctrl+f", "ctrl+alt+delete"):
-        with pytest.raises(ValueError, match="Unsupported"):
-            normalize_shortcut(shortcut)
+def frame(color="white"):
+    buf = BytesIO()
+    Image.new("RGB", (800, 450), color).save(buf, format="PNG")
+    return ScreenFrame(buf.getvalue(), 800, 450, 1600, 900)
 
 
-def test_plan_repairs_unsupported_model_shortcut_without_executing():
-    import json
-    from types import SimpleNamespace
-    from src.computer_use import request_plan
-    class FakeModel:
-        def __init__(self):
-            self.calls = []
-            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
-        def create(self, **kwargs):
-            self.calls.append(kwargs)
-            key = "ctrl+shift+z" if len(self.calls) == 1 else "control + a"
-            plan = {"summary": "Replace field", "steps": [
-                {"kind": "click", "x": 10, "y": 10},
-                {"kind": "key", "key": key},
-                {"kind": "type", "text": "corrected"}]}
-            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
-                content=json.dumps(plan)))])
-    client = FakeModel()
-    result = request_plan(b"fake png", client, model="fake", issue="edit field",
-                          context="mock", width=640, height=480)
-    assert result["steps"] == [
-        {"kind": "click", "x": 10, "y": 10},
-        {"kind": "key", "key": "ctrl+a"},
-        {"kind": "type", "text": "corrected"}]
-    assert len(client.calls) == 2
-    assert "REJECTED" in str(client.calls[1]["messages"])
-
-
-def test_plan_returns_non_executable_fallback_after_repeated_bad_actions():
-    import json
-    from types import SimpleNamespace
-    from src.computer_use import request_plan
-    class FakeModel:
-        def __init__(self):
-            self.calls = 0
-            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
-        def create(self, **kwargs):
-            self.calls += 1
-            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
-                content=json.dumps({"summary": "bad", "steps": [
-                    {"kind": "key", "key": "ctrl+alt+delete"}]})))])
-    client = FakeModel()
-    result = request_plan(b"fake png", client, model="fake", issue="edit field",
-                          context="mock", width=640, height=480)
-    assert client.calls == 2
-    assert result["steps"] == []
-    assert "rejected" in result["uncertainty"].lower()
-
-def test_multi_action_plan_no_longer_six_step_limited():
-    from src.computer_use import MAX_REVIEWED_STEPS
-    steps = [{"kind": "wait", "seconds": 0.1} for _ in range(30)]
-    plan = validate_plan({"summary": "Move through document", "steps": steps}, 1600, 900)
-    assert len(plan["steps"]) == 30
-    with pytest.raises(ValueError, match="at most"):
-        validate_plan({"steps": steps * 5}, 1600, 900)
-    assert MAX_REVIEWED_STEPS >= 30
-
-
-@pytest.mark.parametrize("steps", [
-    [{"kind": "scroll", "amount": 1}],
-    [{"kind": "key", "key": "ctrl+a"}],
-    [{"kind": "click", "x": 1, "y": 1}, {"kind": "key", "key": "ctrl+a"}],
-    [{"kind": "click", "x": 1, "y": 1}, {"kind": "type", "text": "x"}],
-    [{"kind": "click", "x": 1, "y": 1}, {"kind": "key", "key": "ctrl+a"},
-     {"kind": "wait", "seconds": 0.1}, {"kind": "type", "text": "x"}],
+@pytest.mark.parametrize("physical,logical,max_width,expected", [
+    ((1920,1080),(1920,1080),960,(960,540)),
+    ((2880,1800),(1440,900),1440,(720,450)),
+    ((2880,1800),(1440,900),2880,(720,450)),
+    ((2000,1250),(1600,1000),1600,(800,500)),
 ])
-def test_incomplete_or_unsupported_plan_rejected_before_review(steps):
-    with pytest.raises(ValueError):
-        validate_plan({"steps": steps}, 100, 100)
+def test_scale_downsample_and_retina(physical,logical,max_width,expected):
+    gui = SimpleNamespace(screenshot=lambda: Image.new("RGB", physical), size=lambda: logical)
+    f = capture_screen(gui, max_width=max_width)
+    assert f.point(f.width//2, f.height//2) == expected
+    assert f.point(0,0) == (0,0)
+    assert f.point(f.width-1,f.height-1)[0] < logical[0]
 
 
-def test_review_displays_complete_replacement():
-    value = "x" * 100 + "END"
-    assert "END" in describe_step({"kind": "type", "text": value})
+@pytest.mark.parametrize("raw", [
+    "not JSON", "[]", '{"action":"click","action":"done"}',
+    action("click", x=-1,y=5), action("click",x=800,y=0),
+    action("click",x=True,y=5), action("drag",x=5,y=5,to_x=800,to_y=1),
+    action("hotkey", keys=[]), action("wait",seconds=6),
+    action("wait",seconds=float("nan")), action("unknown"),
+    action("click",x=5,y=5,extra=1),
+])
+def test_strict_action_validation(raw):
+    with pytest.raises((ValueError, TypeError)):
+        parse_action(raw, frame())
+
+
+def test_unrestricted_normal_shortcuts_and_multiline_text():
+    for keys in (["ctrl","a"],["ctrl","s"],["ctrl","v"],["tab"],["enter"],["command","c"]):
+        assert parse_action(action("hotkey",keys=keys),frame())["keys"] == keys
+    assert parse_action(action("type_text",text="def f():\n    return 2"),frame())["text"].endswith("2")
+
+
+def harness(responses, *, cap=40, confirm=lambda a: True, stop=None, after=None, frames=None):
+    stop = stop or threading.Event()
+    responses = iter(responses)
+    frames = iter(frames) if frames is not None else None
+    calls, executed = [], []
+    def capture():
+        calls.append("capture")
+        return next(frames) if frames is not None else frame()
+    def choose(f, history, correction):
+        calls.append(("choose",bool(correction),len(history)))
+        return next(responses)
+    def execute(a,f):
+        executed.append(a["action"])
+        if after:
+            after(stop)
+    result=run_agent("edit",capture,choose,SimpleNamespace(execute=execute),confirm,stop,max_steps=cap)
+    return result,calls,executed
+
+
+def test_reobserve_after_each_action_and_done():
+    result,calls,executed=harness([action("click",x=20,y=30),action("type_text",text="hello"),action("done")])
+    assert result == "test action"
+    assert executed == ["click","type_text"]
+    assert calls == ["capture",("choose",False,0),"capture",("choose",False,1),"capture",("choose",False,2)]
+
+
+def test_invalid_json_retry_once_and_then_stop():
+    result,calls,executed=harness(["bad","bad"])
+    assert "invalid action JSON twice" in result
+    assert calls == ["capture",("choose",False,0),("choose",True,0)]
+    assert not executed
+    result,_,executed=harness(["bad",action("click",x=1,y=2),action("done")])
+    assert executed == ["click"]
+
+
+def test_cap_and_cancellation():
+    result,_,executed=harness([action("click",x=1,y=2)]*2,cap=2)
+    assert "2-step limit" in result and len(executed)==2
+    result,_,executed=harness([action("click",x=1,y=2)],after=lambda stop:stop.set())
+    assert result=="Stopped." and executed==["click"]
+    stop=threading.Event()
+    stop.set()
+    assert harness([],stop=stop)[2]==[]
+
+
+def test_confirmation_denied_and_approved():
+    risky=action("click",x=1,y=2,risk="irreversible")
+    prompts=[]
+    def reject(a):
+        prompts.append(a)
+        return False
+    result,_,executed=harness([risky],confirm=reject)
+    assert "not approved" in result and len(prompts)==1 and not executed
+    result,_,executed=harness([risky,action("done")])
+    assert executed==["click"]
+    result,_,executed=harness([risky],frames=[frame(),frame("black")])
+    assert "screen changed" in result and not executed
+
+
+def test_backend_uses_scaled_coordinates_and_normal_hotkeys():
+    calls=[]
+    gui=SimpleNamespace(position=lambda:(0,0),moveTo=lambda *p:calls.append(("move",p)),
+        click=lambda:calls.append(("click",)),hotkey=lambda *k:calls.append(("hotkey",k)),
+        KEYBOARD_KEYS=["ctrl","s"])
+    clipboard=SimpleNamespace(paste=lambda:"old",copy=lambda value:None)
+    backend=InputBackend(threading.Event(),gui=gui,clipboard=clipboard)
+    backend.execute(parse_action(action("click",x=400,y=225),frame()),frame())
+    backend.execute(parse_action(action("hotkey",keys=["ctrl","s"]),frame()),frame())
+    assert calls==[("move",(800,450)),("click",),("hotkey",("ctrl","s"))]

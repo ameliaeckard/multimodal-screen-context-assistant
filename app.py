@@ -1,4 +1,7 @@
-"""Local Streamlit interface for a multimodal screen-context assistant prototype."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Provides a read-only Streamlit interface for the recording pipeline. It accepts consented video analysis and follow-up questions.
+# -------------------------
 from __future__ import annotations
 import hashlib
 import json

@@ -1,3 +1,7 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests recording analysis and report export. It uses a fake model client.
+# -------------------------
 import json
 from pathlib import Path
 from types import SimpleNamespace

@@ -1,4 +1,7 @@
-"""Bounded, in-memory task context. Never stores screenshots, transcribed screen text, or credentials."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Maintains bounded task-aware session memory. It selects relevant prior observations and exchanges.
+# -------------------------
 from __future__ import annotations
 
 import re
@@ -102,10 +105,6 @@ class SessionMemory:
             return self._explicit_goal
 
     def note_user_goal(self, utterance: str) -> None:
-        """Give explicit change requests priority over old observed errors.
-
-        Questions like 'what is this?' are not misclassified as task changes.
-        """
         sentence = _short(utterance, 160)
         if not re.search(r"(?i)\b(want|need|trying|change|turn|convert|make|instead|rather than|help me)\b", sentence):
             return
@@ -212,7 +211,6 @@ class SessionMemory:
 
     @staticmethod
     def _same_problem(first: MemoryEvent, second: MemoryEvent) -> bool:
-        """Fuzzy match: the model words the same error a little differently each time."""
         if first.status not in ("issue", "possible") or second.status not in ("issue", "possible"):
             return False
         if not first.application or normalize_app(first.application) != normalize_app(second.application):

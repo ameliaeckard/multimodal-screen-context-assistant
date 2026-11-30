@@ -1,3 +1,7 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests bounded session memory and recurrence. The observations are synthetic.
+# -------------------------
 from src.context_memory import SessionMemory
 
 

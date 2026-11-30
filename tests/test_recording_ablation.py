@@ -1,4 +1,7 @@
-"""Synthetic isolation and request-budget checks; no API or hardware."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Tests modality isolation and request caps. It uses synthetic recording evidence and mocked calls.
+# -------------------------
 import json
 from types import SimpleNamespace
 

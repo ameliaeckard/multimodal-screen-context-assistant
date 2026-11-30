@@ -1,8 +1,7 @@
-"""Paired recording ablation using the production window/report pipeline.
-
-Dry-run probes local files only. Execution requires explicit consent and a
-global request cap; keep all media and raw reports in ignored directories.
-"""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Compares visual, audio, combined, and single-frame recording conditions. It preserves independent labels and call caps.
+# -------------------------
 from __future__ import annotations
 
 import argparse
@@ -23,7 +22,6 @@ DEFAULT_CONDITIONS = CONDITIONS[:3]
 
 
 def isolate(bundle, condition):
-    """Build a fresh allowlisted bundle; never copy summaries, report or hints."""
     if condition not in CONDITIONS:
         raise ValueError("Unknown modality")
     frames = list(bundle["frames"]) if condition != "audio" else []

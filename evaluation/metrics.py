@@ -1,4 +1,7 @@
-"""Pure metrics. Unknown ground truth and failed requests are not negatives."""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Computes detection, recurrence, consistency, and region overlap measures. It supports evaluation without network access.
+# -------------------------
 from statistics import mean, median
 
 
@@ -7,7 +10,6 @@ def ratio(n, d):
 
 
 def detection_metrics(rows):
-    """Rows require boolean truth and prediction; failed requests are separate."""
     valid = [r for r in rows if type(r.get("truth")) is bool
              and type(r.get("prediction")) is bool and r.get("error") is None]
     tp = sum(r["truth"] and r["prediction"] for r in valid)
@@ -34,7 +36,6 @@ def detection_metrics(rows):
 
 
 def iou(a, b):
-    """Intersection over union for boxes in normalized 0..1000 coordinates."""
     if not a or not b:
         return None
     if any(len(box) != 4 or not (0 <= box[0] < box[2] <= 1000
@@ -46,7 +47,6 @@ def iou(a, b):
 
 
 def episode_metrics(rows, episodes):
-    """Replay timeline delay, not live end-to-end wall-clock latency."""
     delays = []
     for start, end in episodes:
         hits = [r["time_s"] for r in rows if start <= r["time_s"] < end
@@ -60,7 +60,6 @@ def episode_metrics(rows, episodes):
 
 
 def consistency(rows):
-    """Fraction of identical classifications over within-case trial pairs."""
     groups = {}
     for r in rows:
         if type(r.get("prediction")) is bool and not r.get("error"):

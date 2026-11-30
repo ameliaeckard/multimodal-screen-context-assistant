@@ -1,3 +1,7 @@
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Lists native desktop input and clipboard dependencies. They enable visual computer use without application-specific integrations.
+# -------------------------
 -r requirements-common.txt
 pyautogui>=0.9.54
 pyperclip>=1.9

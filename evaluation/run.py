@@ -1,8 +1,7 @@
-"""Evaluate real, user-supplied screen evidence through the desktop model path.
-
-Dry run by default; explicitly authorize media upload and a hard request cap.
-No computer actions are executed by this module.
-"""
+# -------------------------
+# Last Edited by: Amelia on 11/30/2026
+# Runs reproducible screen observation experiments. It supports dry runs, explicit call budgets, and measured results.
+# -------------------------
 from __future__ import annotations
 import argparse
 import csv
@@ -100,7 +99,6 @@ def png(path):
 
 
 def replay_schedule(case, fps):
-    """Sample latest available frame at each simulated tick; match watcher dedup."""
     from desktop import difference_score, RECHECK_UNCHANGED_SECONDS
     frames = case["frames"]
     cache = {}
