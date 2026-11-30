@@ -98,6 +98,22 @@ def test_multiple_frames_include_timestamps():
         'Frame timestamp: 00:00', 'Frame timestamp: 00:07']
 
 
+def test_current_screen_with_cursor_crop_still_gets_local_syntax_check():
+    client = FakeClient(sample_result(status='no_issue'))
+    report = ask_model([('current screen', image_bytes(), 'image/png'),
+                        ('cursor-focused region', image_bytes(), 'image/png')], client,
+                       question='What is wrong with this line?')
+    assert report['status'] == 'possible'
+    assert 'missing colon' in report['syntax_hint']
+
+
+def test_recording_only_frames_do_not_trigger_live_syntax_check():
+    report = ask_model([('00:10', b'image', 'image/jpeg')],
+                       FakeClient(sample_result(status='no_issue')))
+    assert report['status'] == 'no_issue'
+    assert report['syntax_hint'] == ''
+
+
 def test_reject_empty_frames_and_invalid_mime():
     with pytest.raises(ValueError):
         ask_model([], FakeClient())
@@ -147,6 +163,27 @@ def test_video_reuses_existing_pipeline_and_aligns_frames(tmp_path, monkeypatch)
     assert called['max_frames'] == desktop.MAX_VIDEO_FRAMES
     assert called['fps'] == desktop.DEFAULT_VIDEO_FPS
     assert client.calls[0]['messages'][1]['content'][1]['text'] == 'Frame timestamp: 00:01'
+
+
+def test_recording_followups_can_retrieve_early_frames(tmp_path, monkeypatch):
+    video = tmp_path / 'demo.mp4'
+    video.touch()
+    frame = tmp_path / 'frame.jpg'
+    frame.write_bytes(b'fake JPEG')
+    timestamps = [5, 15, 25, 35, 45, 55, 65, 75]
+    prepare_fake_pipeline(monkeypatch, lambda *args, **kwargs: {
+        'duration': 80, 'audio_present': False,
+        'frames': [{'t': t, 'path': str(frame)} for t in timestamps],
+    }, duration=80)
+    result = analyze_video(video, FakeClient(), retain_frames=True)
+    recording = result['recording_frames']
+    assert [f['t'] for f in recording] == timestamps
+    labels = [label for label, _, _ in desktop.recording_context(recording, 'What happened at 00:05?')]
+    assert labels == ['historical recording at 00:05', 'historical recording at 00:15']
+    overview = desktop.recording_context(recording, 'Summarize the recording')
+    assert len(overview) == 6 and overview[0][0].endswith('00:05') and overview[-1][0].endswith('01:15')
+    assert not desktop.recording_context(recording, 'What is this button?')
+    assert not desktop.recording_context(recording, 'What happened at 04:00?')
 
 
 def test_video_audio_failure_does_not_prevent_visual_analysis(tmp_path, monkeypatch):

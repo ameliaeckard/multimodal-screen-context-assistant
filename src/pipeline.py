@@ -46,9 +46,18 @@ def sample_keyframes(video_path: str | Path, frames_dir: str | Path, *, fps: flo
         if last_hash is None or (digest ^ last_hash).bit_count() > hash_threshold:
             selected.append({"t": i / fps, "path": str(path)})
             last_hash = digest
-    if len(selected) > max_frames:
-        selected = [selected[int(i * len(selected) / max_frames)] for i in range(max_frames)]
-    return selected
+    return spread_frames(selected, max_frames)
+
+
+def spread_frames(frames, limit: int):
+    """Bound a chronological sample without dropping its last retained frame."""
+    if limit < 1:
+        raise ValueError("Frame limit must be positive")
+    if len(frames) <= limit:
+        return frames
+    if limit == 1:
+        return frames[:1]
+    return [frames[i * (len(frames) - 1) // (limit - 1)] for i in range(limit)]
 
 
 def align_segments(duration: float, keyframes: list[dict], transcript: list[dict], segment_seconds: int = 30) -> list[dict]:
@@ -71,12 +80,14 @@ def image_part(path: str | Path, detail: str = "low") -> dict:
     return {"type":"image_url","image_url":{"url":f"data:image/jpeg;base64,{encoded}","detail":detail}}
 
 
-def frames_near(question: str, keyframes: list[dict], window: int = 10, max_frames: int = 6) -> list[dict]:
+def question_timestamps(question: str) -> list[int]:
     import re
-    times=[int(m)*60+int(s) for m,s in re.findall(r"\b(\d{1,2}):([0-5]\d)\b",question)]
-    if not times or not keyframes: return []
-    picked=[f for f in keyframes if any(abs(f["t"]-t)<=window for t in times)]
-    if not picked:
-        picked=list({f["path"]:f for f in (min(keyframes,key=lambda x:abs(x["t"]-t)) for t in times)}.values())
-    if len(picked)>max_frames: picked=[picked[int(i*len(picked)/max_frames)] for i in range(max_frames)]
-    return picked
+    return [int(m)*60+int(s) for m,s in re.findall(r"\b(\d{1,2}):([0-5]\d)\b", question)]
+
+
+def frames_near(question: str, keyframes: list[dict], window: int = 10, max_frames: int = 6) -> list[dict]:
+    times = question_timestamps(question)
+    if not times:
+        return []
+    picked = [f for f in keyframes if any(abs(f["t"] - t) <= window for t in times)]
+    return spread_frames(picked, max_frames)
