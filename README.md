@@ -1,6 +1,6 @@
 # Iris · Multimodal Screen-Context Assistant
 
-Iris watches the primary screen, notices visible issues, answers questions, and performs requested work with real mouse and keyboard input. The only remote service used by Iris is OpenAI for vision and audio understanding. No application integrations, accessibility-control binding, browser automation, or direct edits to user files.
+Iris watches the primary screen, notices visible issues, answers questions, and performs requested work with real mouse and keyboard input. The only remote service used by Iris is OpenAI for vision and audio understanding. Iris does not integrate with individual applications, bind to accessibility controls, automate a browser, or write files through the filesystem. The supported Python repair is applied inside the editor with the keyboard and clipboard.
 
 ## Setup and run
 
